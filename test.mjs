@@ -1,11 +1,11 @@
-// Run: node test.mjs [path/to/lightweight-charts.standalone.production.js]
+// Run: node test.mjs [path/to/lightweight-charts.standalone.production.js] [path/to/xlsx.full.min.js]
 // Mocks OKX REST + WebSocket so it runs offline. Without a lib path the CDN is used.
 import { createRequire } from 'module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import { readFileSync } from 'fs';
 import assert from 'assert';
 
-const lib = process.argv[2];
+const [lib, xlsxLib] = process.argv.slice(2);
 const b = await chromium.launch();
 const p = await b.newPage();
 const errors = [];
@@ -34,6 +34,7 @@ await p.route('https://min-api.cryptocompare.com/**', r => r.fulfill({ json: { R
   { time: 1700000000, open: 1, high: 1, low: 1, close: 1 },               // overlaps OKX data, dropped
 ] } } }));
 
+if (xlsxLib) await p.route('**/xlsx.full.min.js', r => r.fulfill({ body: readFileSync(xlsxLib), contentType: 'text/javascript' }));
 const seen = [];
 p.on('request', r => r.url().includes('okx.com') && seen.push(new URL(r.url()).pathname));
 await p.goto('file://' + new URL('index.html', import.meta.url).pathname);
@@ -69,6 +70,30 @@ const r = await p.evaluate(() => {
 });
 assert.equal(r[0], 100); assert.equal(r[1], 0); assert.ok(Math.abs(r[2] - 50) < 5, 'zigzag RSI ~50: ' + r[2]);
 assert.deepEqual(r[3].slice(2).map(x => +x.toFixed(4)), [50, +(100 - 100 / 6).toFixed(4)]);
+
+// Trade import: date formats people actually have in Excel
+const pt = await p.evaluate(() => [
+  parseTime('15/03/2024 14:30'), parseTime('15/03/2567 14:30'), new Date(2024, 2, 15, 14, 30).getTime(),
+  parseTime('2024-03-15 14:30:00', true), Date.UTC(2024, 2, 15, 14, 30),
+  parseTime(45366.5), new Date(2024, 2, 15, 12).getTime(),
+]);
+assert.equal(pt[0], pt[2], 'dd/mm/yyyy local'); assert.equal(pt[1], pt[2], 'Buddhist year');
+assert.equal(pt[3], pt[4], 'ISO with UTC header'); assert.equal(pt[5], pt[6], 'Excel serial date');
+
+// Import a CSV (Binance-style headers): one buy, one sell, one ETH row that must not show on BTC, one junk row
+if (xlsxLib) {
+  await p.setInputFiles('#file', { name: 'trades.csv', mimeType: 'text/csv', buffer: Buffer.from(
+    'Date(UTC),Pair,Side,Price,Executed\n' +
+    '2023-11-14 21:40:00,BTCUSDT,BUY,"36,500.5",0.1\n' +       // bar starting 21:13:20Z (1699996400)
+    '2023-11-14 22:20:00,BTCUSDT,SELL,37000,0.1\n' +           // bar starting 22:13:20Z (1700000000)
+    '2023-11-14 22:20:00,ETHUSDT,BUY,2000,1\n' +
+    'oops,BTCUSDT,HOLD,1,1\n') });
+  await p.waitForFunction(() => document.getElementById('status').textContent.includes('นำเข้า'));
+  assert.match(await p.textContent('#status'), /นำเข้า 3 รายการ/);
+  const mk = await p.evaluate(() => series.markers().map(m => [m.time - TZ, m.shape, m.text]));
+  assert.deepEqual(mk, [[1699996400, 'arrowUp', 'ซื้อ ' + (36500.5).toLocaleString()], [1700000000, 'arrowDown', 'ขาย ' + (37000).toLocaleString()]]);
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('trades')).length), 3, 'remembered across reloads');
+}
 assert.deepEqual(errors, []);
 await b.close();
 console.log('ok');
