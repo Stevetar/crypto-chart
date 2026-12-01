@@ -17,7 +17,7 @@ let historyCalls = 0;
 await p.route('https://www.okx.com/**', r => {
   const u = new URL(r.request().url());
   // OKX returns newest first; history-candles returns bars strictly before `after`, empty when exhausted
-  const data = u.pathname.endsWith('/history-candles')
+  const data = /history-(index-)?candles$/.test(u.pathname)
     ? (historyCalls++, u.searchParams.get('after') === '1700000000000' ? [row(1699996400000, '99'), row(1699992800000, '98')] : [])
     : [['1700003600000', '101', '103', '100', '102', '1', '1', '1', '1'], ['1700000000000', '100', '102', '99', '101', '1', '1', '1', '1']];
   r.fulfill({ json: { code: '0', msg: '', data } });
@@ -54,6 +54,18 @@ p.on('request', r => r.url().includes('okx.com') && seen.push(new URL(r.url()).p
 await p.fill('#sym', 'BTC-USD'); await p.dispatchEvent('#sym', 'change');
 await p.waitForFunction(() => document.getElementById('status').textContent.startsWith('BTC-USD ·'));
 assert.ok(seen.includes('/api/v5/market/index-candles'), 'index uses index-candles: ' + seen);
+
+// Index + All: once OKX's index history runs out, older daily bars come from CryptoCompare
+await p.route('https://min-api.cryptocompare.com/**', r => r.fulfill({ json: { Response: 'Success', Data: { Data: [
+  { time: 1279324800, open: 0, high: 0, low: 0, close: 0 },               // pre-trading zero rows are dropped
+  { time: 1279411200, open: 0.05, high: 0.09, low: 0.04, close: 0.08 },
+  { time: 1700000000, open: 1, high: 1, low: 1, close: 1 },               // overlaps OKX data, dropped
+] } } }));
+await p.click('#all');
+await p.waitForFunction(() => document.getElementById('status').textContent.includes('ครบทั้งหมด'));
+const idx = await p.evaluate(() => series.data());
+assert.equal(idx[0].close, 0.08, '2010 bar from CryptoCompare comes first');
+assert.ok(idx.every((d, i) => !i || idx[i - 1].time < d.time), 'still strictly ordered');
 assert.deepEqual(errors, []);
 await b.close();
 console.log('ok');

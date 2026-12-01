@@ -29,10 +29,11 @@
     <option>4H</option><option value="1Dutc">1D</option><option value="1Wutc">1W</option>
   </select>
   <button id="all" type="button">ทั้งหมด</button>
+  <label><input id="log" type="checkbox"> Log</label>
   <span id="status"></span>
 </header>
 <div id="chart"></div>
-<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX</footer>
+<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX, CryptoCompare (index ก่อนปี 2020)</footer>
 
 <script>
 // ponytail: lightweight-charts shows UTC only, so shift times to the browser's zone
@@ -96,17 +97,27 @@ async function loadOlder() {
   if (busy || done || !rows.length) return;
   busy = true; const my = gen;
   try {
-    const d = await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: rows[0][0], limit: 100 }));
+    let d = (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: rows[0][0], limit: 100 }))).reverse();
+    let last = false;
+    if (!d.length && isIndex() && cur.bar === '1Dutc') { d = await olderDaily(); last = true; } // OKX index ends ~2020
     if (my !== gen) return;
     if (!d.length) { done = true; return show(); }
     const range = chart.timeScale().getVisibleLogicalRange();
-    rows = d.reverse().concat(rows);
+    rows = d.concat(rows); done = last;
     series.setData(rows.map(toCandle));
     if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + d.length, to: range.to + d.length }); // keep the view still
     show();
   } catch (e) {
     done = true; $('status').textContent = 'โหลดย้อนหลังไม่ได้: ' + e.message;
   } finally { busy = false; }
+}
+
+// ponytail: pre-2020 daily bars from CryptoCompare in one call (back to 2010 for BTC). Daily only; 1W/intraday stop at OKX's start
+async function olderDaily() {
+  const r = await fetch(`https://min-api.cryptocompare.com/data/v2/histoday?${new URLSearchParams({ fsym: cur.instId.split('-')[0], tsym: 'USD', allData: true })}`);
+  const j = await r.json();
+  if (j.Response !== 'Success') throw new Error(j.Message);
+  return j.Data.Data.filter(b => b.close > 0 && b.time * 1000 < rows[0][0]).map(b => [b.time * 1000, b.open, b.high, b.low, b.close]);
 }
 
 // scrolling near the left edge pulls older candles, like TradingView
@@ -120,6 +131,7 @@ $('all').onclick = async () => {
   if (my === gen) chart.timeScale().fitContent();
 };
 
+$('log').onchange = e => chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
 load();
 </script>
