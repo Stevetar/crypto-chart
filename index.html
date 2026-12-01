@@ -20,6 +20,7 @@
 <header>
   <input id="sym" list="syms" value="BTC-USDT" size="16" aria-label="Symbol">
   <datalist id="syms">
+    <option value="BTC-USD">BTC-USD (Index)</option><option value="ETH-USD">ETH-USD (Index)</option>
     <option>BTC-USDT</option><option>ETH-USDT</option><option>SOL-USDT</option>
     <option>XRP-USDT</option><option>DOGE-USDT</option><option>BTC-USDT-SWAP</option>
   </datalist>
@@ -48,6 +49,9 @@ const series = chart.addCandlestickSeries();
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ws, ping, gen = 0, cur, rows = [], done, busy;
+// ponytail: OKX names its USD indexes XXX-USD; trading pairs are XXX-USDT / -USDC / -SWAP. A dropdown flag if that ever collides
+const isIndex = () => /-USD$/.test(cur.instId);
+const q = extra => ({ instId: cur.instId, bar: cur.bar, ...extra });
 
 async function api(path, q) {
   const r = await fetch(`https://www.okx.com/api/v5/market/${path}?${new URLSearchParams(q)}`);
@@ -64,7 +68,7 @@ async function load() {
   ws?.close(); ws = null; clearInterval(ping);
   $('status').textContent = 'กำลังโหลด…';
   try {
-    const d = await api('candles', { ...cur, limit: 300 });
+    const d = await api(isIndex() ? 'index-candles' : 'candles', q({ limit: isIndex() ? 100 : 300 }));
     if (my !== gen) return;
     rows = d.reverse(); done = !rows.length;
     series.setData(rows.map(toCandle));
@@ -75,7 +79,7 @@ async function load() {
   }
   // ponytail: one socket per chart; share one socket across symbols if a watchlist lands
   const sock = ws = new WebSocket('wss://ws.okx.com:8443/ws/v5/business');
-  sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'candle' + cur.bar, instId: cur.instId }] }));
+  sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: (isIndex() ? 'index-candle' : 'candle') + cur.bar, instId: cur.instId }] }));
   sock.onmessage = e => {
     if (e.data === 'pong') return;
     JSON.parse(e.data).data?.forEach(d => {
@@ -92,7 +96,7 @@ async function loadOlder() {
   if (busy || done || !rows.length) return;
   busy = true; const my = gen;
   try {
-    const d = await api('history-candles', { ...cur, after: rows[0][0], limit: 100 });
+    const d = await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: rows[0][0], limit: 100 }));
     if (my !== gen) return;
     if (!d.length) { done = true; return show(); }
     const range = chart.timeScale().getVisibleLogicalRange();

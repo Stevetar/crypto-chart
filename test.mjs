@@ -47,6 +47,13 @@ const all = await p.evaluate(() => series.data().map(d => d.close));
 assert.deepEqual(all.slice(0, 3), [98, 99, 101], 'older bars prepended in order');
 assert.equal(all.length, 4);
 assert.ok(historyCalls >= 2, 'kept paging until empty');
+
+// Index symbols use the index endpoints and channel
+const seen = [];
+p.on('request', r => r.url().includes('okx.com') && seen.push(new URL(r.url()).pathname));
+await p.fill('#sym', 'BTC-USD'); await p.dispatchEvent('#sym', 'change');
+await p.waitForFunction(() => document.getElementById('status').textContent.startsWith('BTC-USD ·'));
+assert.ok(seen.includes('/api/v5/market/index-candles'), 'index uses index-candles: ' + seen);
 assert.deepEqual(errors, []);
 await b.close();
 console.log('ok');
