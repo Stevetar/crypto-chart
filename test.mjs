@@ -93,6 +93,12 @@ const tv = [[0, 85268.96], [10, 80819.82], [33.33, 70439.96], [38.2, 68273.22], 
 assert.deepEqual(fb.map(f => f[0]), tv.map(f => f[0]), 'same 14 levels');
 fb.forEach((f, i) => assert.ok(Math.abs(f[1] - tv[i][1]) <= 0.02, `${f[0]}%: ${f[1]} vs TradingView ${tv[i][1]}`)); // TV rounds its inputs for display
 
+// Fib extension: A->B move, C pullback, level = C + (B-A)*lv
+const fx = await p.evaluate(() => [fibExtLevels(100, 200, 150), fibExtLevels(200, 100, 150)].map(l => l.map(f => [f.lv, +f.price.toFixed(4)])));
+assert.deepEqual(fx[0].map(f => f[0]), [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236], 'TradingView default extension levels');
+assert.deepEqual(fx[0].filter(f => [0, 1, 1.618, 4.236].includes(f[0])), [[0, 150], [1, 250], [1.618, 311.8], [4.236, 573.6]], 'up move');
+assert.deepEqual(fx[1].filter(f => [0, 1, 1.618].includes(f[0])), [[0, 150], [1, 50], [1.618, -11.8]], 'down move projects down');
+
 // Trade import: date formats people actually have in Excel
 const pt = await p.evaluate(() => [
   parseTime('15/03/2024 14:30'), parseTime('15/03/2567 14:30'), new Date(2024, 2, 15, 14, 30).getTime(),
