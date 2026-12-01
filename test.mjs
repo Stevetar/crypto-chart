@@ -122,7 +122,7 @@ if (xlsxLib) {
   });
   await p.evaluate(() => { localStorage.setItem('sheet', 'https://docs.google.com/spreadsheets/d/ABC123/edit?usp=drivesdk'); return pullSheet(); });
   assert.deepEqual(asked.sort(), ['Crypto', 'Crypto(old)', 'Journal'], 'reads all three tabs');
-  assert.match(await p.textContent('#status'), /ชีท: 9 รายการ/, await p.textContent('#status'));
+  assert.match(await p.textContent('#sheetStatus'), /ชีท: 9 รายการ/, await p.textContent('#sheetStatus'));
   const tr = await p.evaluate(() => trades.map(t => [t.ms, t.side, t.price, t.sym, t.label || '']));
   const d = (y, m, dd) => new Date(y, m - 1, dd).getTime();
   const has = row => assert.ok(tr.some(x => JSON.stringify(x) === JSON.stringify(row)), 'missing ' + row + ' in ' + JSON.stringify(tr));

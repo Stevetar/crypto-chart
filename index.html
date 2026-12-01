@@ -11,9 +11,16 @@
   header { display: flex; gap: 8px; align-items: center; padding: 8px; flex-wrap: wrap; }
   input, select, button { background: #1e222d; color: inherit; border: 1px solid #363a45; padding: 4px 8px; border-radius: 4px; }
   #chart { flex: 1; min-height: 300px; position: relative; }
-  #emaKey { position: absolute; left: 8px; top: 6px; z-index: 3; font-size: 12px; pointer-events: none; display: flex; gap: 8px; }
+  #legend { position: absolute; left: 8px; right: 90px; top: 6px; z-index: 3; font-size: 12px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; }
+  #ohlc { font-variant-numeric: tabular-nums; }
+  #emaKey { display: flex; gap: 8px; }
+  #draw { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; }
+  #draw.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
+  .tools { display: flex; gap: 4px; align-items: center; }
+  #status, #sheetStatus { font-size: 12px; }
+  @media (min-width: 900px) { #status { margin-left: auto; } header { flex-wrap: nowrap; } }
   #rsiVal { position: absolute; left: 8px; top: 74%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
-  #status { opacity: .7; }
+  #status, #sheetStatus { opacity: .7; }
   footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
   a { color: inherit; }
 </style>
@@ -34,9 +41,19 @@
   <button id="imp" type="button">นำเข้าเทรด</button>
   <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
   <button id="sheet" type="button">ชีท</button>
+  <span class="tools">
+    <select id="tool" aria-label="เครื่องมือวาด" title="เครื่องมือวาด (Esc ยกเลิก)">
+      <option value="">✎ วาด</option>
+      <optgroup label="Trend"><option value="trend">Trend line</option><option value="ray">Ray</option><option value="hline">เส้นแนวนอน</option><option value="channel">Parallel channel</option></optgroup>
+      <optgroup label="Chart pattern"><option value="abcd">ABCD</option><option value="xabcd">XABCD</option><option value="hs">Head &amp; Shoulders</option><option value="tri">Triangle</option></optgroup>
+    </select>
+    <button id="undo" type="button" title="ย้อนเส้นล่าสุด (Ctrl+Z)" aria-label="ย้อนเส้นล่าสุด">↶</button>
+    <button id="clear" type="button">ลบเส้น</button>
+  </span>
+  <span id="sheetStatus"></span>
   <span id="status"></span>
 </header>
-<div id="chart"><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div><div id="rsiVal"></div></div>
+<div id="chart"><canvas id="draw"></canvas><div id="legend"><div id="ohlc"></div><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX, CryptoCompare (index ก่อนปี 2020)</footer>
 
 <script>
@@ -48,7 +65,7 @@ const chart = LightweightCharts.createChart(document.getElementById('chart'), {
   autoSize: true,
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
   grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
-  timeScale: { timeVisible: true },
+  timeScale: { timeVisible: true, minBarSpacing: 0.01 }, // default 0.5px/bar can't fit 16 years of daily bars, so ทั้งหมด couldn't show it all
 });
 const series = chart.addCandlestickSeries();
 // ponytail: lightweight-charts v4 has no panes, so RSI sits on its own overlay scale in the bottom 25%. v5 panes if we add more oscillators
@@ -90,7 +107,9 @@ const emaData = n => { const v = ema(rows.map(r => +r[4]), n); return rows.flatM
 const drawEma = live => emaLines.forEach((l, i) => { const d = emaData(EMAS[i][0]); live ? d.length && l.update(d.at(-1)) : l.setData(d); }); // ponytail: full recompute per tick, fine below ~50k bars
 
 const showRsi = v => $('rsiVal').textContent = v == null ? '' : 'RSI 14  ' + v.toFixed(2);
-const draw = () => { series.setData(rows.map(toCandle)); drawEma(); const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); marks(); };
+// 2 decimals hides DOGE/XRP moves: pick precision from the latest price
+const precision = () => { const p = +rows.at(-1)?.[4] || 1; const n = p < 1 ? 5 : p < 10 ? 4 : 2; return { type: 'price', precision: n, minMove: 10 ** -n }; };
+const draw = () => { const pf = precision(); [series, ...emaLines].forEach(x => x.applyOptions({ priceFormat: pf })); series.setData(rows.map(toCandle)); drawEma(); const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); showOhlc(); marks(); redraw(); };
 
 // ---- my trades from Excel/CSV, drawn as buy/sell arrows ----
 let trades = [];
@@ -214,12 +233,21 @@ async function pullSheet() {
     }));
     const all = parts.flat();
     if (!all.length) throw new Error(errs[0] || 'ไม่พบรายการซื้อ/ขาย');
-    $('status').textContent = `ชีท: ${setTrades(all)} รายการ (${counts.join(' · ')}) · ${new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`;
-  } catch (e) { $('status').textContent = 'ชีท: ' + e.message; }
+    $('sheetStatus').textContent = `ชีท: ${setTrades(all)} รายการ (${counts.join(' · ')}) · ${new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`;
+  } catch (e) { $('sheetStatus').textContent = 'ชีท: ' + e.message; }
   sheetTimer = setTimeout(pullSheet, 30000);
 }
 // hovered / touched bar's RSI, falling back to the latest
-chart.subscribeCrosshairMove(p => showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value));
+chart.subscribeCrosshairMove(p => { showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value); showOhlc(p.seriesData?.get(series)); redraw(); });
+// O H L C and change of the hovered bar (latest when not hovering), like TradingView's legend
+function showOhlc(b) {
+  b ||= rows.length ? toCandle(rows.at(-1)) : null;
+  const el = document.getElementById('ohlc');
+  if (!b) return el.textContent = '';
+  const f = v => v.toLocaleString(undefined, { maximumFractionDigits: v < 1 ? 5 : v < 10 ? 4 : 2 }), ch = (b.close - b.open) / b.open * 100;
+  el.textContent = `O ${f(b.open)}  H ${f(b.high)}  L ${f(b.low)}  C ${f(b.close)}  ${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%`;
+  el.style.color = ch >= 0 ? '#26a69a' : '#ef5350';
+}
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ws, ping, gen = 0, cur, rows = [], done, busy;
@@ -246,11 +274,18 @@ async function load() {
     if (my !== gen) return;
     rows = d.reverse(); done = !rows.length;
     draw();
+    chart.timeScale().resetTimeScale(); // new coin/timeframe opens at the latest bars, not the old zoom
+    loadDrawings();
     show();
   } catch (e) {
     $('status').textContent = 'โหลดไม่ได้: ' + e.message;
     return;
   }
+  connect(my);
+}
+
+// Live candles. A dropped socket reconnects and back-fills the gap, keeping the history already loaded
+function connect(my) {
   // ponytail: one socket per chart; share one socket across symbols if a watchlist lands
   const sock = ws = new WebSocket('wss://ws.okx.com:8443/ws/v5/business');
   sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: (isIndex() ? 'index-candle' : 'candle') + cur.bar, instId: cur.instId }] }));
@@ -260,9 +295,24 @@ async function load() {
       if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
       series.update(toCandle(d));
       const last = rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
+      showOhlc(); redraw();
     });
   };
-  sock.onclose = () => { if (sock === ws) setTimeout(load, 3000); }; // reconnect unless we replaced it
+  sock.onclose = () => {
+    if (sock !== ws || my !== gen) return; // replaced on purpose
+    clearInterval(ping);
+    setTimeout(async () => {
+      if (my !== gen) return;
+      try { // bars missed while offline
+        const d = (await api(isIndex() ? 'index-candles' : 'candles', q({ limit: 100 }))).reverse();
+        if (my !== gen) return;
+        const last = +rows.at(-1)?.[0] || 0;
+        for (const b of d) { if (+b[0] === last) rows[rows.length - 1] = b; else if (+b[0] > last) rows.push(b); }
+        draw();
+      } catch {}
+      if (my === gen) connect(my);
+    }, 3000);
+  };
   ping = setInterval(() => sock.readyState === 1 && sock.send('ping'), 25000); // OKX drops idle sockets at 30s
 }
 
@@ -305,6 +355,112 @@ $('all').onclick = async () => {
   if (my === gen) chart.timeScale().fitContent();
 };
 
+// ---- drawing tools: trend lines and chart patterns, anchored to time + price so they follow pan, zoom and timeframe ----
+const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, abcd: 4, xabcd: 5, hs: 7, tri: 4 }; // clicks per tool
+const NAMES = { abcd: 'ABCD', xabcd: 'XABCD', hs: ['', 'LS', '', 'H', '', 'RS', ''] };
+const cv = $('draw');
+let drawings = [], pending = null, hover = null, raf;
+const drawKey = () => 'draw:' + cur?.instId;
+function loadDrawings() { try { drawings = JSON.parse(localStorage.getItem(drawKey()) || '[]'); } catch { drawings = []; } setTool(''); }
+function saveDrawings() { try { localStorage.setItem(drawKey(), JSON.stringify(drawings)); } catch {} redraw(); }
+function setTool(t) { $('tool').value = t; pending = t ? { tool: t, pts: [] } : null; hover = null; cv.classList.toggle('on', !!t); redraw(); }
+
+// time <-> x via the (fractional) bar index, so a point works on any timeframe and beyond the last bar
+const barTimes = () => rows.map(r => toCandle(r).time);
+function timeToX(t, T) {
+  const n = T.length;
+  if (!n) return null;
+  let i;
+  if (n === 1) i = 0;
+  else if (t <= T[0]) i = (t - T[0]) / (T[1] - T[0]);
+  else if (t >= T[n - 1]) i = n - 1 + (t - T[n - 1]) / (T[n - 1] - T[n - 2]);
+  else { let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= t) lo = m; else hi = m; } i = lo + (t - T[lo]) / (T[hi] - T[lo]); }
+  return chart.timeScale().logicalToCoordinate(i);
+}
+function xToTime(x, T) {
+  const L = chart.timeScale().coordinateToLogical(x), n = T.length;
+  if (L == null || !n) return null;
+  if (n === 1) return T[0];
+  const i = Math.max(0, Math.min(n - 2, Math.floor(L)));
+  return T[i] + (L - i) * (T[i + 1] - T[i]);
+}
+
+const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
+function paint() {
+  const w = chart.timeScale().width(), h = $('chart').clientHeight - chart.timeScale().height(), dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const T = barTimes();
+  const list = pending ? [...drawings, { tool: pending.tool, pts: hover ? [...pending.pts, hover] : pending.pts, live: true }] : drawings;
+  for (const d of list) {
+    const q = d.pts.map(p => ({ x: timeToX(p.t, T), y: series.priceToCoordinate(p.p) }));
+    if (!q.length || q.some(p => p.x == null || p.y == null)) continue; // a tool just picked has no points yet
+    shape(g, d, q, w);
+  }
+}
+
+function shape(g, d, q, w) {
+  g.strokeStyle = '#2962ff'; g.fillStyle = 'rgba(41,98,255,.15)'; g.lineWidth = 1.5; g.font = '12px system-ui, sans-serif';
+  const line = (a, b) => { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); };
+  const yAt = (a, b, x) => a.y + (b.y - a.y) * (x - a.x) / ((b.x - a.x) || 1e-9); // y on line a-b at x
+  const poly = (ps, fill) => { g.beginPath(); ps.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); if (fill) { g.closePath(); g.fill(); } else g.stroke(); };
+  const label = (txt, i) => { // above a peak, below a trough
+    const p = q[i], nb = [q[i - 1], q[i + 1]].filter(Boolean), peak = nb.every(n => p.y <= n.y);
+    g.fillStyle = '#d1d4dc'; g.textAlign = 'center'; g.fillText(txt, p.x, peak ? p.y - 8 : p.y + 16); g.fillStyle = 'rgba(41,98,255,.15)';
+  };
+  const n = q.length, t = d.tool;
+  if (t === 'trend' && n > 1) line(q[0], q[1]);
+  if (t === 'ray' && n > 1) { const x = q[1].x >= q[0].x ? w : 0; line(q[0], { x, y: yAt(q[0], q[1], x) }); }
+  if (t === 'hline') {
+    line({ x: 0, y: q[0].y }, { x: w, y: q[0].y });
+    const p = d.pts[0].p; g.fillStyle = '#2962ff'; g.textAlign = 'right';
+    g.fillText(p.toLocaleString(undefined, { maximumFractionDigits: p < 1 ? 5 : p < 10 ? 4 : 2 }), w - 4, q[0].y - 4);
+  }
+  if (t === 'channel' && n > 1) {
+    line(q[0], q[1]);
+    if (n > 2) { const dy = q[2].y - yAt(q[0], q[1], q[2].x), a = { x: q[0].x, y: q[0].y + dy }, b = { x: q[1].x, y: q[1].y + dy }; line(a, b); poly([q[0], q[1], b, a], true); }
+  }
+  if (t === 'abcd' || t === 'xabcd' || t === 'hs' || t === 'tri') {
+    if (t === 'xabcd') { if (n > 2) poly(q.slice(0, 3), true); if (n > 4) poly(q.slice(2, 5), true); }
+    if (n > 1) poly(q);
+    if (t === 'hs' && n > 4) { const x2 = (q[6] || q[4]).x; line({ x: q[0].x, y: yAt(q[2], q[4], q[0].x) }, { x: x2, y: yAt(q[2], q[4], x2) }); } // neckline through the two troughs
+    if (t === 'tri' && n > 3) { line(q[0], { x: w, y: yAt(q[0], q[2], w) }); line(q[1], { x: w, y: yAt(q[1], q[3], w) }); } // the two converging sides
+    const names = NAMES[t];
+    if (names) q.forEach((_, i) => names[i] && label(names[i], i));
+  }
+  if (d.live) { g.fillStyle = '#2962ff'; q.forEach(p => { g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); }); } // dots while placing
+}
+
+function pointAt(e) {
+  const r = cv.getBoundingClientRect(), t = xToTime(e.clientX - r.left, barTimes()), p = series.coordinateToPrice(e.clientY - r.top);
+  return t == null || p == null ? null : { t, p };
+}
+cv.onpointerdown = e => {
+  if (!pending) return;
+  e.preventDefault();
+  const p = pointAt(e);
+  if (!p) return;
+  pending.pts.push(p);
+  if (pending.pts.length === TOOLS[pending.tool]) { drawings.push({ tool: pending.tool, pts: pending.pts }); saveDrawings(); setTool(''); }
+  else redraw();
+};
+cv.onpointermove = e => { if (pending?.pts.length) { hover = pointAt(e); redraw(); } };
+$('tool').onchange = e => setTool(e.target.value);
+$('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw(); } else if (drawings.length) { drawings.pop(); saveDrawings(); } };
+$('clear').onclick = () => { if (drawings.length && confirm(`ลบเส้นทั้งหมด ${drawings.length} เส้นของ ${cur.instId}?`)) { drawings = []; saveDrawings(); } };
+addEventListener('keydown', e => {
+  if (e.target.matches?.('input, select, textarea')) return;
+  if (e.key === 'Escape') setTool('');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('undo').click(); }
+});
+// anything that moves the view moves the drawings (vertical price-axis drags fire none of the chart events)
+chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
+chart.timeScale().subscribeSizeChange(redraw);
+['wheel', 'pointermove', 'pointerup'].forEach(ev => $('chart').addEventListener(ev, redraw, { passive: true }));
+
 $('imp').onclick = () => $('file').click();
 $('file').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -317,11 +473,11 @@ $('sheet').onclick = () => {
   const link = prompt('วางลิงก์ Google Sheet (เว้นว่างเพื่อเลิกเชื่อม)', cur);
   if (link === null) return;
   try { link.trim() ? localStorage.setItem('sheet', link.trim()) : localStorage.removeItem('sheet'); } catch {}
-  link.trim() ? pullSheet() : (clearTimeout(sheetTimer), $('status').textContent = 'เลิกเชื่อมชีทแล้ว');
+  link.trim() ? pullSheet() : (clearTimeout(sheetTimer), $('sheetStatus').textContent = '');
 };
 $('emaOn').onchange = e => { emaLines.forEach(l => l.applyOptions({ visible: e.target.checked })); $('emaKey').hidden = !e.target.checked; };
-$('rsiOn').onchange = e => layout(e.target.checked);
-$('log').onchange = e => chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); // 1 = logarithmic
+$('rsiOn').onchange = e => { layout(e.target.checked); redraw(); };
+$('log').onchange = e => { chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); redraw(); }; // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
 load();
 pullSheet();
