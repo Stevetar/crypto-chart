@@ -10,7 +10,8 @@
   body { display: flex; flex-direction: column; }
   header { display: flex; gap: 8px; align-items: center; padding: 8px; flex-wrap: wrap; }
   input, select, button { background: #1e222d; color: inherit; border: 1px solid #363a45; padding: 4px 8px; border-radius: 4px; }
-  #chart { flex: 1; min-height: 300px; }
+  #chart { flex: 1; min-height: 300px; position: relative; }
+  #rsiVal { position: absolute; left: 8px; top: 74%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
   #status { opacity: .7; }
   footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
   a { color: inherit; }
@@ -30,7 +31,7 @@
   <label><input id="rsiOn" type="checkbox" checked> RSI</label>
   <span id="status"></span>
 </header>
-<div id="chart"></div>
+<div id="chart"><div id="rsiVal"></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX, CryptoCompare (index ก่อนปี 2020)</footer>
 
 <script>
@@ -51,7 +52,7 @@ const rsiLine = chart.addLineSeries({ priceScaleId: 'rsi', color: '#b388ff', lin
 chart.priceScale('rsi').applyOptions({ scaleMargins: { top: 0.78, bottom: 0.02 } });
 [70, 30].forEach(price => rsiLine.createPriceLine({ price, color: '#787b86', lineStyle: 2, lineWidth: 1, axisLabelVisible: false }));
 const layout = on => {
-  rsiLine.applyOptions({ visible: on });
+  rsiLine.applyOptions({ visible: on }); document.getElementById('rsiVal').hidden = !on;
   chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: on ? 0.27 : 0.08 } });
 };
 layout(true);
@@ -68,7 +69,10 @@ function rsi(closes, n = 14) {
   return out;
 }
 const rsiData = () => { const v = rsi(rows.map(r => +r[4])); return rows.flatMap((r, i) => v[i] == null ? [] : [{ time: toCandle(r).time, value: v[i] }]); };
-const draw = () => { series.setData(rows.map(toCandle)); rsiLine.setData(rsiData()); };
+const showRsi = v => $('rsiVal').textContent = v == null ? '' : 'RSI 14  ' + v.toFixed(2);
+const draw = () => { series.setData(rows.map(toCandle)); const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); };
+// hovered / touched bar's RSI, falling back to the latest
+chart.subscribeCrosshairMove(p => showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value));
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ws, ping, gen = 0, cur, rows = [], done, busy;
@@ -108,7 +112,7 @@ async function load() {
     JSON.parse(e.data).data?.forEach(d => {
       if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
       series.update(toCandle(d));
-      const last = rsiData().at(-1); if (last) rsiLine.update(last); // ponytail: full O(n) recompute per tick, fine below ~50k bars
+      const last = rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } // ponytail: full O(n) recompute per tick, fine below ~50k bars
     });
   };
   sock.onclose = () => { if (sock === ws) setTimeout(load, 3000); }; // reconnect unless we replaced it
