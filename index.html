@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crypto Chart</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #131722; color: #d1d4dc; font: 14px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px; flex-wrap: wrap; }
+  input, select { background: #1e222d; color: inherit; border: 1px solid #363a45; padding: 4px 8px; border-radius: 4px; }
+  #chart { flex: 1; min-height: 300px; }
+  #status { opacity: .7; }
+  footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <input id="sym" list="syms" value="BTC-USDT" size="16" aria-label="Symbol">
+  <datalist id="syms">
+    <option>BTC-USDT</option><option>ETH-USDT</option><option>SOL-USDT</option>
+    <option>XRP-USDT</option><option>DOGE-USDT</option><option>BTC-USDT-SWAP</option>
+  </datalist>
+  <select id="bar" aria-label="Timeframe">
+    <option>1m</option><option>5m</option><option>15m</option><option selected>1H</option>
+    <option>4H</option><option value="1Dutc">1D</option><option value="1Wutc">1W</option>
+  </select>
+  <span id="status"></span>
+</header>
+<div id="chart"></div>
+<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX</footer>
+
+<script>
+// ponytail: lightweight-charts shows UTC only, so shift times to the browser's zone
+const TZ = -new Date().getTimezoneOffset() * 60;
+const toCandle = ([ts, o, h, l, c]) => ({ time: ts / 1000 + TZ, open: +o, high: +h, low: +l, close: +c });
+
+const chart = LightweightCharts.createChart(document.getElementById('chart'), {
+  autoSize: true,
+  layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
+  grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
+  timeScale: { timeVisible: true },
+});
+const series = chart.addCandlestickSeries();
+const $ = id => document.getElementById(id);
+let ws, ping;
+
+async function load() {
+  const instId = $('sym').value.trim().toUpperCase(), bar = $('bar').value;
+  ws?.close(); ws = null; clearInterval(ping);
+  $('status').textContent = 'กำลังโหลด…';
+  try {
+    const r = await fetch(`https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${bar}&limit=300`);
+    const j = await r.json();
+    if (j.code !== '0') throw new Error(j.msg);
+    series.setData(j.data.reverse().map(toCandle));
+    $('status').textContent = `${instId} · ${j.data.length} แท่ง`;
+  } catch (e) {
+    $('status').textContent = 'โหลดไม่ได้: ' + e.message;
+    return;
+  }
+  // ponytail: one socket per chart; share one socket across symbols if a watchlist lands
+  const sock = ws = new WebSocket('wss://ws.okx.com:8443/ws/v5/business');
+  sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'candle' + bar, instId }] }));
+  sock.onmessage = e => {
+    if (e.data === 'pong') return;
+    JSON.parse(e.data).data?.forEach(d => series.update(toCandle(d)));
+  };
+  sock.onclose = () => { if (sock === ws) setTimeout(load, 3000); }; // reconnect unless we replaced it
+  ping = setInterval(() => sock.readyState === 1 && sock.send('ping'), 25000); // OKX drops idle sockets at 30s
+}
+
+$('sym').onchange = $('bar').onchange = load;
+load();
+</script>
+</body>
+</html>
