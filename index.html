@@ -11,6 +11,7 @@
   header { display: flex; gap: 8px; align-items: center; padding: 8px; flex-wrap: wrap; }
   input, select, button { background: #1e222d; color: inherit; border: 1px solid #363a45; padding: 4px 8px; border-radius: 4px; }
   #chart { flex: 1; min-height: 300px; position: relative; }
+  #emaKey { position: absolute; left: 8px; top: 6px; z-index: 3; font-size: 12px; pointer-events: none; display: flex; gap: 8px; }
   #rsiVal { position: absolute; left: 8px; top: 74%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
   #status { opacity: .7; }
   footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
@@ -29,12 +30,13 @@
   <button id="all" type="button">ทั้งหมด</button>
   <label><input id="log" type="checkbox"> Log</label>
   <label><input id="rsiOn" type="checkbox" checked> RSI</label>
+  <label><input id="emaOn" type="checkbox" checked> EMA</label>
   <button id="imp" type="button">นำเข้าเทรด</button>
   <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
   <button id="sheet" type="button">ชีท</button>
   <span id="status"></span>
 </header>
-<div id="chart"><div id="rsiVal"></div></div>
+<div id="chart"><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div><div id="rsiVal"></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX, CryptoCompare (index ก่อนปี 2020)</footer>
 
 <script>
@@ -72,8 +74,23 @@ function rsi(closes, n = 14) {
   return out;
 }
 const rsiData = () => { const v = rsi(rows.map(r => +r[4])); return rows.flatMap((r, i) => v[i] == null ? [] : [{ time: toCandle(r).time, value: v[i] }]); };
+// EMA 20/50/100/200 on the price scale. Seeded with the SMA of the first n closes, like TradingView's ta.ema
+const EMAS = [[20, '#ffeb3b'], [50, '#2196f3'], [100, '#ff9800'], [200, '#ffffff']];
+const emaLines = EMAS.map(([, color]) => chart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
+function ema(closes, n) {
+  const out = [], a = 2 / (n + 1);
+  let e;
+  for (let i = n - 1; i < closes.length; i++) {
+    e = e === undefined ? closes.slice(0, n).reduce((x, y) => x + y, 0) / n : a * closes[i] + (1 - a) * e;
+    out[i] = e;
+  }
+  return out;
+}
+const emaData = n => { const v = ema(rows.map(r => +r[4]), n); return rows.flatMap((r, i) => v[i] == null ? [] : [{ time: toCandle(r).time, value: v[i] }]); };
+const drawEma = live => emaLines.forEach((l, i) => { const d = emaData(EMAS[i][0]); live ? d.length && l.update(d.at(-1)) : l.setData(d); }); // ponytail: full recompute per tick, fine below ~50k bars
+
 const showRsi = v => $('rsiVal').textContent = v == null ? '' : 'RSI 14  ' + v.toFixed(2);
-const draw = () => { series.setData(rows.map(toCandle)); const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); marks(); };
+const draw = () => { series.setData(rows.map(toCandle)); drawEma(); const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); marks(); };
 
 // ---- my trades from Excel/CSV, drawn as buy/sell arrows ----
 let trades = [];
@@ -242,7 +259,7 @@ async function load() {
     JSON.parse(e.data).data?.forEach(d => {
       if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
       series.update(toCandle(d));
-      const last = rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } // ponytail: full O(n) recompute per tick, fine below ~50k bars
+      const last = rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
     });
   };
   sock.onclose = () => { if (sock === ws) setTimeout(load, 3000); }; // reconnect unless we replaced it
@@ -302,6 +319,7 @@ $('sheet').onclick = () => {
   try { link.trim() ? localStorage.setItem('sheet', link.trim()) : localStorage.removeItem('sheet'); } catch {}
   link.trim() ? pullSheet() : (clearTimeout(sheetTimer), $('status').textContent = 'เลิกเชื่อมชีทแล้ว');
 };
+$('emaOn').onchange = e => { emaLines.forEach(l => l.applyOptions({ visible: e.target.checked })); $('emaKey').hidden = !e.target.checked; };
 $('rsiOn').onchange = e => layout(e.target.checked);
 $('log').onchange = e => chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;

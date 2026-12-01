@@ -71,6 +71,10 @@ const r = await p.evaluate(() => {
 assert.equal(r[0], 100); assert.equal(r[1], 0); assert.ok(Math.abs(r[2] - 50) < 5, 'zigzag RSI ~50: ' + r[2]);
 assert.deepEqual(r[3].slice(2).map(x => +x.toFixed(4)), [50, +(100 - 100 / 6).toFixed(4)]);
 
+// EMA: SMA seed then 2/(n+1) smoothing. closes 1..5, n=3 -> seed 2 at i=2, then .5*4+.5*2=3, .5*5+.5*3=4
+const em = await p.evaluate(() => [ema([1, 2, 3, 4, 5], 3).slice(2), ema(Array(300).fill(7), 200).at(-1), ema([1, 2], 3).length, emaLines.length]);
+assert.deepEqual(em[0], [2, 3, 4]); assert.ok(Math.abs(em[1] - 7) < 1e-9, 'flat price -> flat EMA'); assert.equal(em[2], 0, 'not enough bars -> nothing'); assert.equal(em[3], 4);
+
 // Trade import: date formats people actually have in Excel
 const pt = await p.evaluate(() => [
   parseTime('15/03/2024 14:30'), parseTime('15/03/2567 14:30'), new Date(2024, 2, 15, 14, 30).getTime(),
