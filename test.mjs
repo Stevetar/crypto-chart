@@ -93,6 +93,27 @@ if (xlsxLib) {
   const mk = await p.evaluate(() => series.markers().map(m => [m.time - TZ, m.shape, m.text]));
   assert.deepEqual(mk, [[1699996400, 'arrowUp', 'ซื้อ ' + (36500.5).toLocaleString()], [1700000000, 'arrowDown', 'ขาย ' + (37000).toLocaleString()]]);
   assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('trades')).length), 3, 'remembered across reloads');
+
+  // Live Google Sheet (Journal layout: US dates, Direction Long/Short, Exit Date/Price, blank BE rows)
+  let sheetUrl = '';
+  await p.route('https://docs.google.com/**', r => { sheetUrl = r.request().url(); r.fulfill({ contentType: 'text/csv', body:
+    'No.,Date,Symbol,Direction,Timeframe Signal,Entry Price,SL Price,Exit Price,Exit Date,Result\n' +
+    '1,11/14/2023,BTC,Long,4H,"36,500.00","35,000.00","37,000.00",11/15/2023,Win\n' +
+    '2,11/13/2023,BTC,Short,4H,"37,100.00","38,000.00",,,\n' +
+    '3,10/04/2023,WLD,Long,Weekly,0.58,0.22,0.3073,,Loss\n' +
+    '6,,,,,,,,,BE\n' }); });
+  await p.evaluate(() => { localStorage.setItem('sheet', 'https://docs.google.com/spreadsheets/d/ABC123/edit?usp=drivesdk'); return pullSheet(); });
+  assert.match(sheetUrl, /\/d\/ABC123\/gviz\/tq\?tqx=out:csv&sheet=Journal/);
+  assert.match(await p.textContent('#status'), /ชีท: 4 รายการ/);
+  const tr = await p.evaluate(() => trades.map(t => [t.ms, t.side, t.price, t.sym, t.label || '']));
+  const d = (y, m, dd) => new Date(y, m - 1, dd).getTime();
+  assert.deepEqual(tr, [
+    [d(2023, 11, 14), 'buy', 36500, 'BTC', ''], [d(2023, 11, 15), 'sell', 37000, 'BTC', 'ปิด'],
+    [d(2023, 11, 13), 'sell', 37100, 'BTC', ''], [d(2023, 10, 4), 'buy', 0.58, 'WLD', ''],
+  ], 'month-first dates, Long/Short, exit as closing marker, blank rows dropped');
+  assert.equal(await p.evaluate(() => typeof sheetTimer), 'number', 'keeps polling');
+  // a sheet with no day >12 stays day-first (Thai default)
+  assert.equal(await p.evaluate(() => isMdy(['05/03/2024', '01/02/2024'])), false);
 }
 assert.deepEqual(errors, []);
 await b.close();

@@ -31,6 +31,7 @@
   <label><input id="rsiOn" type="checkbox" checked> RSI</label>
   <button id="imp" type="button">นำเข้าเทรด</button>
   <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
+  <button id="sheet" type="button">ชีท</button>
   <span id="status"></span>
 </header>
 <div id="chart"><div id="rsiVal"></div></div>
@@ -78,30 +79,42 @@ const draw = () => { series.setData(rows.map(toCandle)); const d = rsiData(); rs
 let trades = [];
 try { trades = JSON.parse(localStorage.getItem('trades') || '[]'); } catch {}
 
-// Dates as Excel gives them: Date cells, serial numbers, "15/03/2024 14:30" (also พ.ศ. 2567), or ISO "2024-03-15 14:30"
-function parseTime(v, utc) {
+// Dates as spreadsheets give them: Date cells, serial numbers, "15/03/2024 14:30" (also พ.ศ. 2567),
+// US "06/26/2026" when mdy is set, or ISO "2024-03-15 14:30"
+function parseTime(v, utc, mdy) {
   if (v instanceof Date) return utc ? v.getTime() - v.getTimezoneOffset() * 6e4 : v.getTime();
   if (typeof v === 'number') return (v - 25569) * 864e5 + (utc ? 0 : new Date((v - 25569) * 864e5).getTimezoneOffset() * 6e4);
   const s = String(v ?? '').trim();
   const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (m) {
-    const p = [m[3] > 2400 ? m[3] - 543 : +m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)];
+    const [d, mo] = mdy ? [m[2], m[1]] : [m[1], m[2]];
+    const p = [m[3] > 2400 ? m[3] - 543 : +m[3], mo - 1, +d, +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)];
     return utc ? Date.UTC(...p) : new Date(...p).getTime();
   }
   return Date.parse(s.replace(' ', 'T') + (utc && !/z|[+-]\d\d:?\d\d$/i.test(s) ? 'Z' : ''));
 }
 
-// ponytail: guesses columns by header name (Thai or English). Add a column-mapping UI if a real export doesn't match
+// "a/b/yyyy" is month-first if any first number is ≤12 while some second number is >12 (e.g. 06/26/2026)
+const isMdy = vals => {
+  const p = vals.map(v => String(v ?? '').match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-]\d{4}/)).filter(Boolean);
+  return p.some(m => m[2] > 12) && !p.some(m => m[1] > 12);
+};
+
+// ponytail: guesses columns by header name (Thai or English). Add a column-mapping UI if a real sheet doesn't match
 function parseTrades(table) {
-  const keys = Object.keys(table[0] || {}), pick = re => keys.find(k => re.test(k));
-  const k = { t: pick(/date|time|วัน|เวลา/i), side: pick(/side|type|action|ฝั่ง|ประเภท|คำสั่ง|ซื้อ|ขาย/i),
-              price: pick(/price|ราคา/i), qty: pick(/amount|qty|quantity|size|จำนวน|ปริมาณ/i), sym: pick(/symbol|pair|coin|market|เหรียญ|คู่/i) };
+  const keys = Object.keys(table[0] || {}), pick = (re, not = /exit|close|ปิด/i) => keys.find(k => re.test(k) && !not.test(k));
+  const k = { t: pick(/date|time|วัน|เวลา/i), side: pick(/side|direction|type|action|ฝั่ง|ทิศทาง|ประเภท|คำสั่ง|ซื้อ|ขาย/i),
+              price: pick(/price|ราคา/i), qty: pick(/amount|qty|quantity|size|จำนวน|ปริมาณ/i), sym: pick(/symbol|pair|coin|market|เหรียญ|คู่/i),
+              exitT: pick(/(exit|close).*date|วันที่?(ขาย|ปิด)/i, /^$/), exitP: pick(/(exit|close).*price|ราคา(ที่)?(ขาย|ปิด)/i, /^$/) };
   if (!k.t || !k.side) throw new Error('ไม่เจอคอลัมน์ วันที่ หรือ ซื้อ/ขาย (หัวคอลัมน์ที่มี: ' + keys.join(', ') + ')');
   const num = v => v == null || v === '' ? null : +String(v).replace(/[^\d.-]/g, '');
-  return table.map(r => {
-    const s = String(r[k.side] ?? '');
-    return { ms: parseTime(r[k.t], /utc/i.test(k.t)), side: /sell|ขาย|short/i.test(s) ? 'sell' : /buy|ซื้อ|long/i.test(s) ? 'buy' : '',
-             price: k.price ? num(r[k.price]) : null, qty: k.qty ? num(r[k.qty]) : null, sym: k.sym ? String(r[k.sym] ?? '').toUpperCase() : '' };
+  const mdy = isMdy(table.flatMap(r => [r[k.t], k.exitT && r[k.exitT]])), utc = /utc/i.test(k.t);
+  return table.flatMap(r => {
+    const s = String(r[k.side] ?? ''), side = /sell|ขาย|short/i.test(s) ? 'sell' : /buy|ซื้อ|long/i.test(s) ? 'buy' : '';
+    const sym = k.sym ? String(r[k.sym] ?? '').toUpperCase() : '';
+    const out = [{ ms: parseTime(r[k.t], utc, mdy), side, price: k.price ? num(r[k.price]) : null, sym }];
+    if (k.exitT && r[k.exitT]) out.push({ ms: parseTime(r[k.exitT], utc, mdy), side: side === 'buy' ? 'sell' : 'buy', price: k.exitP ? num(r[k.exitP]) : null, sym, label: 'ปิด' });
+    return out;
   }).filter(t => t.side && Number.isFinite(t.ms));
 }
 
@@ -114,26 +127,51 @@ function marks() {
     if (i < 0) continue;                            // older than loaded history: shows after scrolling back / ทั้งหมด
     const buy = t.side === 'buy';
     out.push({ time: toCandle(rows[i]).time, position: buy ? 'belowBar' : 'aboveBar', color: buy ? '#26a69a' : '#ef5350',
-               shape: buy ? 'arrowUp' : 'arrowDown', text: (buy ? 'ซื้อ' : 'ขาย') + (t.price ? ' ' + t.price.toLocaleString() : '') });
+               shape: buy ? 'arrowUp' : 'arrowDown', text: (t.label || (buy ? 'ซื้อ' : 'ขาย')) + (t.price ? ' ' + t.price.toLocaleString() : '') });
   }
   series.setMarkers(out.sort((a, b) => a.time - b.time));
 }
 
-async function importFile(file) {
-  // ponytail: SheetJS (~900KB) loads only when someone imports
+async function readTable(data) {
+  // ponytail: SheetJS (~900KB) loads only when someone imports or links a sheet
   if (!window.XLSX) await new Promise((ok, no) => {
     const sc = document.createElement('script');
     sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
     sc.onload = ok; sc.onerror = () => no(new Error('โหลดตัวอ่าน Excel ไม่ได้'));
     document.head.append(sc);
   });
-  const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+  // raw: keep CSV text as typed, so our own date logic decides dd/mm vs mm/dd
+  const wb = XLSX.read(data, typeof data === 'string' ? { type: 'string', raw: true } : { cellDates: true });
   const t = parseTrades(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]));
   if (!t.length) throw new Error('ไม่พบรายการซื้อ/ขาย');
   trades = t;
   try { localStorage.setItem('trades', JSON.stringify(trades)); } catch {}
   marks();
   return t.length;
+}
+const importFile = async file => readTable(await file.arrayBuffer());
+
+// ---- live Google Sheet: polled every 30s ----
+// A normal sheet link needs "Anyone with the link: Viewer"; a "Publish to web" CSV link shares only that tab (Google refreshes it every few minutes)
+function sheetCsvUrl(link) {
+  if (/\/d\/e\/|output=csv/.test(link)) return link;
+  const id = link.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1];
+  if (!id) throw new Error('ไม่ใช่ลิงก์ Google Sheet');
+  const gid = link.match(/[#&?]gid=(\d+)/)?.[1];
+  return `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&` + (gid ? 'gid=' + gid : 'sheet=Journal'); // no tab in the link: use "Journal"
+}
+let sheetTimer;
+async function pullSheet() {
+  let link; try { link = localStorage.getItem('sheet'); } catch {}
+  clearTimeout(sheetTimer);
+  if (!link) return;
+  try {
+    const r = await fetch(sheetCsvUrl(link), { cache: 'no-store' });
+    const text = await r.text();
+    if (!r.ok || /^\s*</.test(text)) throw new Error('เปิดชีทไม่ได้ ต้องแชร์แบบ "ทุกคนที่มีลิงก์" หรือ Publish to web');
+    $('status').textContent = `ชีท: ${await readTable(text)} รายการ · ${new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`;
+  } catch (e) { $('status').textContent = 'ชีท: ' + e.message; }
+  sheetTimer = setTimeout(pullSheet, 30000);
 }
 // hovered / touched bar's RSI, falling back to the latest
 chart.subscribeCrosshairMove(p => showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value));
@@ -229,10 +267,18 @@ $('file').onchange = async e => {
   try { $('status').textContent = `นำเข้า ${await importFile(f)} รายการแล้ว`; }
   catch (err) { $('status').textContent = 'นำเข้าไม่ได้: ' + err.message; }
 };
+$('sheet').onclick = () => {
+  let cur = ''; try { cur = localStorage.getItem('sheet') || ''; } catch {}
+  const link = prompt('วางลิงก์ Google Sheet (เว้นว่างเพื่อเลิกเชื่อม)', cur);
+  if (link === null) return;
+  try { link.trim() ? localStorage.setItem('sheet', link.trim()) : localStorage.removeItem('sheet'); } catch {}
+  link.trim() ? pullSheet() : (clearTimeout(sheetTimer), $('status').textContent = 'เลิกเชื่อมชีทแล้ว');
+};
 $('rsiOn').onchange = e => layout(e.target.checked);
 $('log').onchange = e => chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
 load();
+pullSheet();
 </script>
 </body>
 </html>
