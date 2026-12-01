@@ -27,6 +27,7 @@
   </select>
   <button id="all" type="button">ทั้งหมด</button>
   <label><input id="log" type="checkbox"> Log</label>
+  <label><input id="rsiOn" type="checkbox" checked> RSI</label>
   <span id="status"></span>
 </header>
 <div id="chart"></div>
@@ -44,6 +45,30 @@ const chart = LightweightCharts.createChart(document.getElementById('chart'), {
   timeScale: { timeVisible: true },
 });
 const series = chart.addCandlestickSeries();
+// ponytail: lightweight-charts v4 has no panes, so RSI sits on its own overlay scale in the bottom 25%. v5 panes if we add more oscillators
+const rsiLine = chart.addLineSeries({ priceScaleId: 'rsi', color: '#b388ff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+  autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }); // fixed 0-100 so the 30/70 lines always show
+chart.priceScale('rsi').applyOptions({ scaleMargins: { top: 0.78, bottom: 0.02 } });
+[70, 30].forEach(price => rsiLine.createPriceLine({ price, color: '#787b86', lineStyle: 2, lineWidth: 1, axisLabelVisible: false }));
+const layout = on => {
+  rsiLine.applyOptions({ visible: on });
+  chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: on ? 0.27 : 0.08 } });
+};
+layout(true);
+
+// Wilder's RSI, same as TradingView's ta.rsi. Returns a sparse array aligned to closes (first n are empty)
+function rsi(closes, n = 14) {
+  const out = [];
+  let gain = 0, loss = 0;
+  for (let i = 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1], up = Math.max(d, 0), dn = Math.max(-d, 0);
+    if (i <= n) { gain += up / n; loss += dn / n; } else { gain = (gain * (n - 1) + up) / n; loss = (loss * (n - 1) + dn) / n; }
+    if (i >= n) out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+  }
+  return out;
+}
+const rsiData = () => { const v = rsi(rows.map(r => +r[4])); return rows.flatMap((r, i) => v[i] == null ? [] : [{ time: toCandle(r).time, value: v[i] }]); };
+const draw = () => { series.setData(rows.map(toCandle)); rsiLine.setData(rsiData()); };
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ws, ping, gen = 0, cur, rows = [], done, busy;
@@ -69,7 +94,7 @@ async function load() {
     const d = await api(isIndex() ? 'index-candles' : 'candles', q({ limit: isIndex() ? 100 : 300 }));
     if (my !== gen) return;
     rows = d.reverse(); done = !rows.length;
-    series.setData(rows.map(toCandle));
+    draw();
     show();
   } catch (e) {
     $('status').textContent = 'โหลดไม่ได้: ' + e.message;
@@ -83,6 +108,7 @@ async function load() {
     JSON.parse(e.data).data?.forEach(d => {
       if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
       series.update(toCandle(d));
+      const last = rsiData().at(-1); if (last) rsiLine.update(last); // ponytail: full O(n) recompute per tick, fine below ~50k bars
     });
   };
   sock.onclose = () => { if (sock === ws) setTimeout(load, 3000); }; // reconnect unless we replaced it
@@ -101,7 +127,7 @@ async function loadOlder() {
     if (!d.length) { done = true; return show(); }
     const range = chart.timeScale().getVisibleLogicalRange();
     rows = d.concat(rows); done = last;
-    series.setData(rows.map(toCandle));
+    draw();
     if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + d.length, to: range.to + d.length }); // keep the view still
     show();
   } catch (e) {
@@ -128,6 +154,7 @@ $('all').onclick = async () => {
   if (my === gen) chart.timeScale().fitContent();
 };
 
+$('rsiOn').onchange = e => layout(e.target.checked);
 $('log').onchange = e => chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
 load();

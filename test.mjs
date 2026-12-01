@@ -58,6 +58,17 @@ assert.ok(historyCalls >= 2, 'kept paging until empty');
 const idx = await p.evaluate(() => series.data());
 assert.deepEqual(idx.slice(0, 4).map(d => d.close), [0.08, 98, 99, 101], '2010 bar first, then OKX history');
 assert.ok(idx.every((d, i) => !i || idx[i - 1].time < d.time), 'still strictly ordered');
+
+// RSI: Wilder's smoothing, checked against hand-computed values
+const r = await p.evaluate(() => {
+  const up = Array.from({ length: 20 }, (_, i) => i);           // only gains -> 100
+  const down = up.map(x => -x);                                  // only losses -> 0
+  const zig = Array.from({ length: 30 }, (_, i) => i % 2);       // equal +1/-1 -> 50 at n, stays near 50
+  // n=2, closes 1,2,1,3: seed avg gain .5, loss .5 -> 50; then gain (.5+2)/2=1.25, loss .25 -> 100-100/6
+  return [rsi(up).at(-1), rsi(down).at(-1), rsi(zig)[14], rsi([1, 2, 1, 3], 2)];
+});
+assert.equal(r[0], 100); assert.equal(r[1], 0); assert.ok(Math.abs(r[2] - 50) < 5, 'zigzag RSI ~50: ' + r[2]);
+assert.deepEqual(r[3].slice(2).map(x => +x.toFixed(4)), [50, +(100 - 100 / 6).toFixed(4)]);
 assert.deepEqual(errors, []);
 await b.close();
 console.log('ok');
