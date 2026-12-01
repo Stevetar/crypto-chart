@@ -106,7 +106,7 @@ function parseTrades(table) {
   const keys = Object.keys(table[0] || {}), pick = (re, not = /exit|close|ปิด/i) => keys.find(k => re.test(k) && !not.test(k));
   const k = { t: pick(/date|time|day|วัน|เวลา/i), side: pick(/side|direction|action|ฝั่ง|ทิศทาง|คำสั่ง|ซื้อ\s*\/\s*ขาย|buy\s*\/\s*sell|long\s*\/\s*short/i),
               price: pick(/price|ราคา/i), qty: pick(/amount|qty|quantity|size|จำนวน|ปริมาณ/i), sym: pick(/symbol|pair|^coin|market|^list$|เหรียญ|คู่/i),
-              exitT: pick(/(exit|close).*date|วันที่?(ขาย|ปิด)/i, /^$/), exitP: pick(/(exit|close).*price|ราคา(ที่)?(ขาย|ปิด)/i, /^$/) };
+              result: pick(/^\s*result\s*$|ผลลัพธ์/i, /^$/), exitT: pick(/(exit|close).*date|วันที่?(ขาย|ปิด)/i, /^$/), exitP: pick(/(exit|close).*price|ราคา(ที่)?(ขาย|ปิด)/i, /^$/) };
   const allBuy = !k.side && keys.some(h => /ซื้อ|buy/i.test(h)); // a buy log ("วันที่ซื้อ", "ราคาซื้อ") with no side column
   if (!k.t || !(k.side || allBuy)) throw new Error('ไม่เจอคอลัมน์ วันที่ หรือ ซื้อ/ขาย (หัวคอลัมน์ที่มี: ' + keys.join(', ') + ')');
   const num = v => v == null || v === '' ? null : +String(v).replace(/[^\d.-]/g, '');
@@ -114,7 +114,9 @@ function parseTrades(table) {
   return table.flatMap(r => {
     const s = allBuy ? 'buy' : String(r[k.side] ?? ''), side = /sell|ขาย|short/i.test(s) ? 'sell' : /buy|ซื้อ|long/i.test(s) ? 'buy' : '';
     const sym = k.sym ? String(r[k.sym] ?? '').trim().toUpperCase() : '';
-    const out = [{ ms: parseTime(r[k.t], utc, mdy), side, price: k.price ? num(r[k.price]) : null, sym }];
+    const filled = c => !!c && String(r[c] ?? '').trim() !== '';
+    const closed = filled(k.result) || filled(k.exitT) || filled(k.exitP); // sold / target hit, as the sheet's own Result or exit columns say
+    const out = [{ ms: parseTime(r[k.t], utc, mdy), side, price: k.price ? num(r[k.price]) : null, sym, closed }];
     if (k.exitT && r[k.exitT]) out.push({ ms: parseTime(r[k.exitT], utc, mdy), side: side === 'buy' ? 'sell' : 'buy', price: k.exitP ? num(r[k.exitP]) : null, sym, label: 'ปิด' });
     return out;
   }).filter(t => t.side && Number.isFinite(t.ms));
@@ -128,7 +130,7 @@ function marks() {
     while (lo <= hi) { const m = (lo + hi) >> 1; if (+rows[m][0] <= t.ms) { i = m; lo = m + 1; } else hi = m - 1; }
     if (i < 0) continue;                            // older than loaded history: shows after scrolling back / ทั้งหมด
     const buy = t.side === 'buy';
-    out.push({ time: toCandle(rows[i]).time, position: buy ? 'belowBar' : 'aboveBar', color: buy ? '#26a69a' : '#ef5350',
+    out.push({ time: toCandle(rows[i]).time, position: buy ? 'belowBar' : 'aboveBar', color: buy && !t.closed ? '#26a69a' : '#ef5350', // green = still holding, red = bought and already sold / target hit
                shape: buy ? 'arrowUp' : 'arrowDown', text: (t.label || (buy ? 'ซื้อ' : 'ขาย')) + (t.price ? ' ' + t.price.toLocaleString() : '') });
   }
   series.setMarkers(out.sort((a, b) => a.time - b.time));
@@ -147,8 +149,12 @@ async function tableFrom(data) {
   return parseTrades(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]));
 }
 function setTrades(t) {
-  const seen = new Set(); // the same buy often appears in two tabs: keep one per coin+day+price+side
-  trades = t.filter(x => { const key = [x.sym, new Date(x.ms).toDateString(), x.price, x.side, x.label].join('|'); return !seen.has(key) && seen.add(key); });
+  const seen = new Map(); // the same buy often appears in two tabs: keep one per coin+day+price+side, closed if any tab says so
+  for (const x of t) {
+    const key = [x.sym, new Date(x.ms).toDateString(), x.price, x.side, x.label].join('|');
+    if (seen.has(key)) seen.get(key).closed ||= x.closed; else seen.set(key, { ...x });
+  }
+  trades = [...seen.values()];
   try { localStorage.setItem('trades', JSON.stringify(trades)); } catch {}
   marks();
   return trades.length;

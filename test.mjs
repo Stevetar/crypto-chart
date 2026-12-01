@@ -107,7 +107,8 @@ if (xlsxLib) {
     // old layout: Day/List headers, year-only rows, trailing spaces, mixed-case coins, a row duplicated from Crypto
     'Crypto(old)': ',,เหตุผลที่เข้า,Day,List,ราคา(coin),ประเภท,ราคาซื้อ,Result,ราคาที่ขาย\n' +
       ',,,12/19/2023,BTC,"42,978.10",DCA,120.29,278.19,\n,,,"2,024.00",BTC,"62,786.00",DCA,21.00,,\n' +
-      ',,,07/24/2025,ETH ,"3,583.00",,151.00,-2.00,\n,,,08/05/2024,Sol,130.80,Trade,41.00,-5.29,\n',
+      ',,,07/24/2025,ETH ,"3,583.00",,151.00,-2.00,\n,,,08/05/2024,Sol,130.80,Trade,41.00,-5.29,\n' +
+      ',,,09/01/2025,BTC,"78,557.00",DCA,210.97,,\n',  // no Result yet = still holding
   };
   const asked = [];
   await p.route('https://docs.google.com/**', r => {
@@ -117,7 +118,7 @@ if (xlsxLib) {
   });
   await p.evaluate(() => { localStorage.setItem('sheet', 'https://docs.google.com/spreadsheets/d/ABC123/edit?usp=drivesdk'); return pullSheet(); });
   assert.deepEqual(asked.sort(), ['Crypto', 'Crypto(old)', 'Journal'], 'reads all three tabs');
-  assert.match(await p.textContent('#status'), /ชีท: 8 รายการ/, await p.textContent('#status'));
+  assert.match(await p.textContent('#status'), /ชีท: 9 รายการ/, await p.textContent('#status'));
   const tr = await p.evaluate(() => trades.map(t => [t.ms, t.side, t.price, t.sym, t.label || '']));
   const d = (y, m, dd) => new Date(y, m - 1, dd).getTime();
   const has = row => assert.ok(tr.some(x => JSON.stringify(x) === JSON.stringify(row)), 'missing ' + row + ' in ' + JSON.stringify(tr));
@@ -127,6 +128,15 @@ if (xlsxLib) {
   has([d(2025, 7, 24), 'buy', 3583, 'ETH', '']); has([d(2024, 8, 5), 'buy', 130.8, 'SOL', '']);         // Crypto(old): Day/List, trimmed, upper-cased
   assert.equal(tr.filter(x => x[0] === d(2023, 12, 19)).length, 1, 'duplicate across tabs kept once');
   assert.ok(!tr.some(x => x[2] === 62786), 'year-only "2,024.00" row skipped, not guessed');
+
+  // closed (Result / exit filled) vs still holding, merged across tabs
+  const cl = await p.evaluate(() => Object.fromEntries(trades.map(t => [t.sym + ' ' + t.price + (t.label || ''), t.closed])));
+  assert.equal(cl['BTC 36500'], true, 'Journal Win');            assert.equal(cl['BTC 37100'], false, 'Journal no Result');
+  assert.equal(cl['BTC 42978.1'], true, 'open in Crypto tab but Result in Crypto(old) -> closed');
+  assert.equal(cl['ETH 2456.5'], false, 'Crypto tab only: holding'); assert.equal(cl['BTC 78557'], false, 'no Result: holding');
+  assert.equal(cl['SOL 130.8'], true);
+  const col = await p.evaluate(() => { const t = trades; trades = [{ ms: +rows.at(-1)[0], side: 'buy', price: 1, sym: '', closed: true }, { ms: +rows.at(-2)[0], side: 'buy', price: 2, sym: '', closed: false }]; marks(); const m = series.markers().map(m => m.color); trades = t; marks(); return m; });
+  assert.deepEqual(col, ['#26a69a', '#ef5350'], 'holding green, closed red');
   assert.equal(await p.evaluate(() => typeof sheetTimer), 'number', 'keeps polling');
   // a sheet with no day >12 stays day-first (Thai default)
   assert.equal(await p.evaluate(() => isMdy(['05/03/2024', '01/02/2024'])), false);
