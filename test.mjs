@@ -86,6 +86,13 @@ assert.deepEqual(ew[0], []); assert.deepEqual(ew[1], []);
 assert.deepEqual(ew[2], ['คลื่น 2 ย่อเกินจุดเริ่มคลื่น 1', 'คลื่น 4 ทับโซนคลื่น 1']);
 assert.deepEqual(ew[3], ['คลื่น 3 สั้นที่สุด']);
 
+// Fib retracement: the user's own TradingView numbers (0% 85,268.96 -> 100% 40,777.50)
+const fb = await p.evaluate(() => fibLevels(85268.96, 40777.50).map(f => [+(f.lv * 100).toFixed(2), f.price]));
+const tv = [[0, 85268.96], [10, 80819.82], [33.33, 70439.96], [38.2, 68273.22], [50, 63023.23], [61.8, 57773.24], [78.6, 50298.68], // as shown in TradingView
+  [81, 49230.88], [88.7, 45805.04], [100, 40777.50], [123.6, 30277.52], [138.2, 23781.77], [161.8, 13281.78], [200, -3713.95]];
+assert.deepEqual(fb.map(f => f[0]), tv.map(f => f[0]), 'same 14 levels');
+fb.forEach((f, i) => assert.ok(Math.abs(f[1] - tv[i][1]) <= 0.02, `${f[0]}%: ${f[1]} vs TradingView ${tv[i][1]}`)); // TV rounds its inputs for display
+
 // Trade import: date formats people actually have in Excel
 const pt = await p.evaluate(() => [
   parseTime('15/03/2024 14:30'), parseTime('15/03/2567 14:30'), new Date(2024, 2, 15, 14, 30).getTime(),
