@@ -95,22 +95,38 @@ if (xlsxLib) {
   assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('trades')).length), 3, 'remembered across reloads');
 
   // Live Google Sheet (Journal layout: US dates, Direction Long/Short, Exit Date/Price, blank BE rows)
-  let sheetUrl = '';
-  await p.route('https://docs.google.com/**', r => { sheetUrl = r.request().url(); r.fulfill({ contentType: 'text/csv', body:
-    'No.,Date,Symbol,Direction,Timeframe Signal,Entry Price,SL Price,Exit Price,Exit Date,Result\n' +
-    '1,11/14/2023,BTC,Long,4H,"36,500.00","35,000.00","37,000.00",11/15/2023,Win\n' +
-    '2,11/13/2023,BTC,Short,4H,"37,100.00","38,000.00",,,\n' +
-    '3,10/04/2023,WLD,Long,Weekly,0.58,0.22,0.3073,,Loss\n' +
-    '6,,,,,,,,,BE\n' }); });
+  const tabs = {
+    Journal: 'No.,Date,Symbol,Direction,Timeframe Signal,Entry Price,SL Price,Exit Price,Exit Date,Result\n' +
+      '1,11/14/2023,BTC,Long,4H,"36,500.00","35,000.00","37,000.00",11/15/2023,Win\n' +
+      '2,11/13/2023,BTC,Short,4H,"37,100.00","38,000.00",,,\n' +
+      '3,10/04/2023,WLD,Long,Weekly,0.58,0.22,0.3073,,Loss\n' +
+      '6,,,,,,,,,BE\n',
+    // buy log: no side column, header says ซื้อ
+    Crypto: 'วันที่ซื้อ,เหรียญที่ถือ,ราคาที่ซื้อ (USD),จำนวนเหรียญ,สถานะ\n' +
+      '12/19/2023,BTC,"42,978.10",0.00215,กำไร\n08/06/2024,ETH,"2,456.50",0.033,ขาดทุน\n',
+    // old layout: Day/List headers, year-only rows, trailing spaces, mixed-case coins, a row duplicated from Crypto
+    'Crypto(old)': ',,เหตุผลที่เข้า,Day,List,ราคา(coin),ประเภท,ราคาซื้อ,Result,ราคาที่ขาย\n' +
+      ',,,12/19/2023,BTC,"42,978.10",DCA,120.29,278.19,\n,,,"2,024.00",BTC,"62,786.00",DCA,21.00,,\n' +
+      ',,,07/24/2025,ETH ,"3,583.00",,151.00,-2.00,\n,,,08/05/2024,Sol,130.80,Trade,41.00,-5.29,\n',
+  };
+  const asked = [];
+  await p.route('https://docs.google.com/**', r => {
+    const u = new URL(r.request().url()); asked.push(u.searchParams.get('sheet'));
+    assert.equal(u.searchParams.get('headers'), '1');
+    r.fulfill({ contentType: 'text/csv', body: tabs[u.searchParams.get('sheet')] });
+  });
   await p.evaluate(() => { localStorage.setItem('sheet', 'https://docs.google.com/spreadsheets/d/ABC123/edit?usp=drivesdk'); return pullSheet(); });
-  assert.match(sheetUrl, /\/d\/ABC123\/gviz\/tq\?tqx=out:csv&sheet=Journal/);
-  assert.match(await p.textContent('#status'), /ชีท: 4 รายการ/);
+  assert.deepEqual(asked.sort(), ['Crypto', 'Crypto(old)', 'Journal'], 'reads all three tabs');
+  assert.match(await p.textContent('#status'), /ชีท: 8 รายการ/, await p.textContent('#status'));
   const tr = await p.evaluate(() => trades.map(t => [t.ms, t.side, t.price, t.sym, t.label || '']));
   const d = (y, m, dd) => new Date(y, m - 1, dd).getTime();
-  assert.deepEqual(tr, [
-    [d(2023, 11, 14), 'buy', 36500, 'BTC', ''], [d(2023, 11, 15), 'sell', 37000, 'BTC', 'ปิด'],
-    [d(2023, 11, 13), 'sell', 37100, 'BTC', ''], [d(2023, 10, 4), 'buy', 0.58, 'WLD', ''],
-  ], 'month-first dates, Long/Short, exit as closing marker, blank rows dropped');
+  const has = row => assert.ok(tr.some(x => JSON.stringify(x) === JSON.stringify(row)), 'missing ' + row + ' in ' + JSON.stringify(tr));
+  has([d(2023, 11, 14), 'buy', 36500, 'BTC', '']); has([d(2023, 11, 15), 'sell', 37000, 'BTC', 'ปิด']);   // Journal Long + exit
+  has([d(2023, 11, 13), 'sell', 37100, 'BTC', '']);                                                     // Journal Short
+  has([d(2023, 12, 19), 'buy', 42978.1, 'BTC', '']); has([d(2024, 8, 6), 'buy', 2456.5, 'ETH', '']);    // Crypto tab, all buys
+  has([d(2025, 7, 24), 'buy', 3583, 'ETH', '']); has([d(2024, 8, 5), 'buy', 130.8, 'SOL', '']);         // Crypto(old): Day/List, trimmed, upper-cased
+  assert.equal(tr.filter(x => x[0] === d(2023, 12, 19)).length, 1, 'duplicate across tabs kept once');
+  assert.ok(!tr.some(x => x[2] === 62786), 'year-only "2,024.00" row skipped, not guessed');
   assert.equal(await p.evaluate(() => typeof sheetTimer), 'number', 'keeps polling');
   // a sheet with no day >12 stays day-first (Thai default)
   assert.equal(await p.evaluate(() => isMdy(['05/03/2024', '01/02/2024'])), false);

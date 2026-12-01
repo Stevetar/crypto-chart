@@ -91,6 +91,7 @@ function parseTime(v, utc, mdy) {
     const p = [m[3] > 2400 ? m[3] - 543 : +m[3], mo - 1, +d, +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)];
     return utc ? Date.UTC(...p) : new Date(...p).getTime();
   }
+  if (!/^\d{4}-\d{1,2}-\d{1,2}/.test(s)) return NaN; // e.g. a year-only "2,024.00" can't be placed on a day
   return Date.parse(s.replace(' ', 'T') + (utc && !/z|[+-]\d\d:?\d\d$/i.test(s) ? 'Z' : ''));
 }
 
@@ -103,15 +104,16 @@ const isMdy = vals => {
 // ponytail: guesses columns by header name (Thai or English). Add a column-mapping UI if a real sheet doesn't match
 function parseTrades(table) {
   const keys = Object.keys(table[0] || {}), pick = (re, not = /exit|close|ปิด/i) => keys.find(k => re.test(k) && !not.test(k));
-  const k = { t: pick(/date|time|วัน|เวลา/i), side: pick(/side|direction|type|action|ฝั่ง|ทิศทาง|ประเภท|คำสั่ง|ซื้อ|ขาย/i),
-              price: pick(/price|ราคา/i), qty: pick(/amount|qty|quantity|size|จำนวน|ปริมาณ/i), sym: pick(/symbol|pair|coin|market|เหรียญ|คู่/i),
+  const k = { t: pick(/date|time|day|วัน|เวลา/i), side: pick(/side|direction|action|ฝั่ง|ทิศทาง|คำสั่ง|ซื้อ\s*\/\s*ขาย|buy\s*\/\s*sell|long\s*\/\s*short/i),
+              price: pick(/price|ราคา/i), qty: pick(/amount|qty|quantity|size|จำนวน|ปริมาณ/i), sym: pick(/symbol|pair|^coin|market|^list$|เหรียญ|คู่/i),
               exitT: pick(/(exit|close).*date|วันที่?(ขาย|ปิด)/i, /^$/), exitP: pick(/(exit|close).*price|ราคา(ที่)?(ขาย|ปิด)/i, /^$/) };
-  if (!k.t || !k.side) throw new Error('ไม่เจอคอลัมน์ วันที่ หรือ ซื้อ/ขาย (หัวคอลัมน์ที่มี: ' + keys.join(', ') + ')');
+  const allBuy = !k.side && keys.some(h => /ซื้อ|buy/i.test(h)); // a buy log ("วันที่ซื้อ", "ราคาซื้อ") with no side column
+  if (!k.t || !(k.side || allBuy)) throw new Error('ไม่เจอคอลัมน์ วันที่ หรือ ซื้อ/ขาย (หัวคอลัมน์ที่มี: ' + keys.join(', ') + ')');
   const num = v => v == null || v === '' ? null : +String(v).replace(/[^\d.-]/g, '');
   const mdy = isMdy(table.flatMap(r => [r[k.t], k.exitT && r[k.exitT]])), utc = /utc/i.test(k.t);
   return table.flatMap(r => {
-    const s = String(r[k.side] ?? ''), side = /sell|ขาย|short/i.test(s) ? 'sell' : /buy|ซื้อ|long/i.test(s) ? 'buy' : '';
-    const sym = k.sym ? String(r[k.sym] ?? '').toUpperCase() : '';
+    const s = allBuy ? 'buy' : String(r[k.side] ?? ''), side = /sell|ขาย|short/i.test(s) ? 'sell' : /buy|ซื้อ|long/i.test(s) ? 'buy' : '';
+    const sym = k.sym ? String(r[k.sym] ?? '').trim().toUpperCase() : '';
     const out = [{ ms: parseTime(r[k.t], utc, mdy), side, price: k.price ? num(r[k.price]) : null, sym }];
     if (k.exitT && r[k.exitT]) out.push({ ms: parseTime(r[k.exitT], utc, mdy), side: side === 'buy' ? 'sell' : 'buy', price: k.exitP ? num(r[k.exitP]) : null, sym, label: 'ปิด' });
     return out;
@@ -132,7 +134,7 @@ function marks() {
   series.setMarkers(out.sort((a, b) => a.time - b.time));
 }
 
-async function readTable(data) {
+async function tableFrom(data) {
   // ponytail: SheetJS (~900KB) loads only when someone imports or links a sheet
   if (!window.XLSX) await new Promise((ok, no) => {
     const sc = document.createElement('script');
@@ -142,23 +144,33 @@ async function readTable(data) {
   });
   // raw: keep CSV text as typed, so our own date logic decides dd/mm vs mm/dd
   const wb = XLSX.read(data, typeof data === 'string' ? { type: 'string', raw: true } : { cellDates: true });
-  const t = parseTrades(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]));
-  if (!t.length) throw new Error('ไม่พบรายการซื้อ/ขาย');
-  trades = t;
+  return parseTrades(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]));
+}
+function setTrades(t) {
+  const seen = new Set(); // the same buy often appears in two tabs: keep one per coin+day+price+side
+  trades = t.filter(x => { const key = [x.sym, new Date(x.ms).toDateString(), x.price, x.side, x.label].join('|'); return !seen.has(key) && seen.add(key); });
   try { localStorage.setItem('trades', JSON.stringify(trades)); } catch {}
   marks();
-  return t.length;
+  return trades.length;
+}
+async function readTable(data) {
+  const t = await tableFrom(data);
+  if (!t.length) throw new Error('ไม่พบรายการซื้อ/ขาย');
+  return setTrades(t);
 }
 const importFile = async file => readTable(await file.arrayBuffer());
 
 // ---- live Google Sheet: polled every 30s ----
 // A normal sheet link needs "Anyone with the link: Viewer"; a "Publish to web" CSV link shares only that tab (Google refreshes it every few minutes)
-function sheetCsvUrl(link) {
-  if (/\/d\/e\/|output=csv/.test(link)) return link;
+// ponytail: the tabs to read when the link names none. Edit this list if tabs are renamed
+const SHEET_TABS = ['Journal', 'Crypto', 'Crypto(old)'];
+function sheetCsvUrls(link) {
+  if (/\/d\/e\/|output=csv/.test(link)) return [[link, 'ชีท']];
   const id = link.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1];
   if (!id) throw new Error('ไม่ใช่ลิงก์ Google Sheet');
+  const base = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&headers=1&`;
   const gid = link.match(/[#&?]gid=(\d+)/)?.[1];
-  return `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&` + (gid ? 'gid=' + gid : 'sheet=Journal'); // no tab in the link: use "Journal"
+  return gid ? [[base + 'gid=' + gid, 'ชีท']] : SHEET_TABS.map(tab => [base + 'sheet=' + encodeURIComponent(tab), tab]);
 }
 let sheetTimer;
 async function pullSheet() {
@@ -166,10 +178,20 @@ async function pullSheet() {
   clearTimeout(sheetTimer);
   if (!link) return;
   try {
-    const r = await fetch(sheetCsvUrl(link), { cache: 'no-store' });
-    const text = await r.text();
-    if (!r.ok || /^\s*</.test(text)) throw new Error('เปิดชีทไม่ได้ ต้องแชร์แบบ "ทุกคนที่มีลิงก์" หรือ Publish to web');
-    $('status').textContent = `ชีท: ${await readTable(text)} รายการ · ${new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`;
+    const counts = [], errs = [];
+    const parts = await Promise.all(sheetCsvUrls(link).map(async ([url, tab]) => {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        const text = await r.text();
+        if (!r.ok || /^\s*</.test(text)) throw new Error('เปิดชีทไม่ได้ ต้องแชร์แบบ "ทุกคนที่มีลิงก์" หรือ Publish to web');
+        const t = await tableFrom(text);
+        counts.push(`${tab} ${t.length}`);
+        return t;
+      } catch (e) { errs.push(`${tab}: ${e.message}`); return []; } // one odd tab shouldn't hide the others
+    }));
+    const all = parts.flat();
+    if (!all.length) throw new Error(errs[0] || 'ไม่พบรายการซื้อ/ขาย');
+    $('status').textContent = `ชีท: ${setTrades(all)} รายการ (${counts.join(' · ')}) · ${new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`;
   } catch (e) { $('status').textContent = 'ชีท: ' + e.message; }
   sheetTimer = setTimeout(pullSheet, 30000);
 }
