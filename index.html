@@ -18,12 +18,9 @@
 </head>
 <body>
 <header>
-  <input id="sym" list="syms" value="BTC-USDT" size="16" aria-label="Symbol">
-  <datalist id="syms">
-    <option value="BTC-USD">BTC-USD (Index)</option><option value="ETH-USD">ETH-USD (Index)</option>
-    <option>BTC-USDT</option><option>ETH-USDT</option><option>SOL-USDT</option>
-    <option>XRP-USDT</option><option>DOGE-USDT</option><option>BTC-USDT-SWAP</option>
-  </datalist>
+  <select id="sym" aria-label="Index">
+    <option>BTC-USD</option><option>ETH-USD</option><option>SOL-USD</option><option>XRP-USD</option><option>DOGE-USD</option>
+  </select>
   <select id="bar" aria-label="Timeframe">
     <option>1m</option><option>5m</option><option>15m</option><option selected>1H</option>
     <option>4H</option><option value="1Dutc">1D</option><option value="1Wutc">1W</option>

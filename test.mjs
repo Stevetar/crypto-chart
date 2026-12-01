@@ -27,6 +27,15 @@ await p.routeWebSocket('wss://ws.okx.com:8443/ws/v5/business', ws => ws.onMessag
   ws.send(JSON.stringify({ arg: {}, data: [['1700003600000', '101', '105', '100', '104', '1', '1', '1', '0']] }));
 }));
 
+// once OKX's index history runs out on 1D, older daily bars come from CryptoCompare
+await p.route('https://min-api.cryptocompare.com/**', r => r.fulfill({ json: { Response: 'Success', Data: { Data: [
+  { time: 1279324800, open: 0, high: 0, low: 0, close: 0 },               // pre-trading zero rows are dropped
+  { time: 1279411200, open: 0.05, high: 0.09, low: 0.04, close: 0.08 },
+  { time: 1700000000, open: 1, high: 1, low: 1, close: 1 },               // overlaps OKX data, dropped
+] } } }));
+
+const seen = [];
+p.on('request', r => r.url().includes('okx.com') && seen.push(new URL(r.url()).pathname));
 await p.goto('file://' + new URL('index.html', import.meta.url).pathname);
 await p.waitForFunction(() => document.getElementById('status').textContent.includes('2 แท่ง'));
 await p.waitForTimeout(500);
@@ -39,32 +48,15 @@ assert.equal(data.length, 4, 'only 2 bars fit on screen, so older ones load from
 assert.ok(data.every((d, i) => !i || data[i - 1].time < d.time), 'oldest first, no gaps in order');
 assert.equal(data[3].close, 104, 'live update applied');
 
-// "All" switches to daily, pages back through history-candles until empty
+assert.ok(seen.includes('/api/v5/market/index-candles'), 'index endpoint used: ' + seen);
+
+// "All" switches to daily, pages OKX index history until empty, then prepends CryptoCompare
 await p.click('#all');
 await p.waitForFunction(() => document.getElementById('status').textContent.includes('ครบทั้งหมด'));
 assert.equal(await p.inputValue('#bar'), '1Dutc');
-const all = await p.evaluate(() => series.data().map(d => d.close));
-assert.deepEqual(all.slice(0, 3), [98, 99, 101], 'older bars prepended in order');
-assert.equal(all.length, 4);
 assert.ok(historyCalls >= 2, 'kept paging until empty');
-
-// Index symbols use the index endpoints and channel
-const seen = [];
-p.on('request', r => r.url().includes('okx.com') && seen.push(new URL(r.url()).pathname));
-await p.fill('#sym', 'BTC-USD'); await p.dispatchEvent('#sym', 'change');
-await p.waitForFunction(() => document.getElementById('status').textContent.startsWith('BTC-USD ·'));
-assert.ok(seen.includes('/api/v5/market/index-candles'), 'index uses index-candles: ' + seen);
-
-// Index + All: once OKX's index history runs out, older daily bars come from CryptoCompare
-await p.route('https://min-api.cryptocompare.com/**', r => r.fulfill({ json: { Response: 'Success', Data: { Data: [
-  { time: 1279324800, open: 0, high: 0, low: 0, close: 0 },               // pre-trading zero rows are dropped
-  { time: 1279411200, open: 0.05, high: 0.09, low: 0.04, close: 0.08 },
-  { time: 1700000000, open: 1, high: 1, low: 1, close: 1 },               // overlaps OKX data, dropped
-] } } }));
-await p.click('#all');
-await p.waitForFunction(() => document.getElementById('status').textContent.includes('ครบทั้งหมด'));
 const idx = await p.evaluate(() => series.data());
-assert.equal(idx[0].close, 0.08, '2010 bar from CryptoCompare comes first');
+assert.deepEqual(idx.slice(0, 4).map(d => d.close), [0.08, 98, 99, 101], '2010 bar first, then OKX history');
 assert.ok(idx.every((d, i) => !i || idx[i - 1].time < d.time), 'still strictly ordered');
 assert.deepEqual(errors, []);
 await b.close();
