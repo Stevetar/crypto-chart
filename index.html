@@ -9,7 +9,7 @@
   html, body { margin: 0; height: 100%; background: #131722; color: #d1d4dc; font: 14px system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
   header { display: flex; gap: 8px; align-items: center; padding: 8px; flex-wrap: wrap; }
-  input, select { background: #1e222d; color: inherit; border: 1px solid #363a45; padding: 4px 8px; border-radius: 4px; }
+  input, select, button { background: #1e222d; color: inherit; border: 1px solid #363a45; padding: 4px 8px; border-radius: 4px; }
   #chart { flex: 1; min-height: 300px; }
   #status { opacity: .7; }
   footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
@@ -27,6 +27,7 @@
     <option>1m</option><option>5m</option><option>15m</option><option selected>1H</option>
     <option>4H</option><option value="1Dutc">1D</option><option value="1Wutc">1W</option>
   </select>
+  <button id="all" type="button">ทั้งหมด</button>
   <span id="status"></span>
 </header>
 <div id="chart"></div>
@@ -45,32 +46,75 @@ const chart = LightweightCharts.createChart(document.getElementById('chart'), {
 });
 const series = chart.addCandlestickSeries();
 const $ = id => document.getElementById(id);
-let ws, ping;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let ws, ping, gen = 0, cur, rows = [], done, busy;
+
+async function api(path, q) {
+  const r = await fetch(`https://www.okx.com/api/v5/market/${path}?${new URLSearchParams(q)}`);
+  const j = await r.json();
+  if (j.code !== '0') throw new Error(j.msg);
+  return j.data;
+}
+
+const show = () => $('status').textContent = `${cur.instId} · ${rows.length} แท่ง` + (done ? ' (ครบทั้งหมด)' : '');
 
 async function load() {
-  const instId = $('sym').value.trim().toUpperCase(), bar = $('bar').value;
+  const my = ++gen;
+  cur = { instId: $('sym').value.trim().toUpperCase(), bar: $('bar').value };
   ws?.close(); ws = null; clearInterval(ping);
   $('status').textContent = 'กำลังโหลด…';
   try {
-    const r = await fetch(`https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${bar}&limit=300`);
-    const j = await r.json();
-    if (j.code !== '0') throw new Error(j.msg);
-    series.setData(j.data.reverse().map(toCandle));
-    $('status').textContent = `${instId} · ${j.data.length} แท่ง`;
+    const d = await api('candles', { ...cur, limit: 300 });
+    if (my !== gen) return;
+    rows = d.reverse(); done = !rows.length;
+    series.setData(rows.map(toCandle));
+    show();
   } catch (e) {
     $('status').textContent = 'โหลดไม่ได้: ' + e.message;
     return;
   }
   // ponytail: one socket per chart; share one socket across symbols if a watchlist lands
   const sock = ws = new WebSocket('wss://ws.okx.com:8443/ws/v5/business');
-  sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'candle' + bar, instId }] }));
+  sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'candle' + cur.bar, instId: cur.instId }] }));
   sock.onmessage = e => {
     if (e.data === 'pong') return;
-    JSON.parse(e.data).data?.forEach(d => series.update(toCandle(d)));
+    JSON.parse(e.data).data?.forEach(d => {
+      if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
+      series.update(toCandle(d));
+    });
   };
   sock.onclose = () => { if (sock === ws) setTimeout(load, 3000); }; // reconnect unless we replaced it
   ping = setInterval(() => sock.readyState === 1 && sock.send('ping'), 25000); // OKX drops idle sockets at 30s
 }
+
+// ponytail: history-candles gives 100 per call; prepend and re-setData, fine up to tens of thousands of bars
+async function loadOlder() {
+  if (busy || done || !rows.length) return;
+  busy = true; const my = gen;
+  try {
+    const d = await api('history-candles', { ...cur, after: rows[0][0], limit: 100 });
+    if (my !== gen) return;
+    if (!d.length) { done = true; return show(); }
+    const range = chart.timeScale().getVisibleLogicalRange();
+    rows = d.reverse().concat(rows);
+    series.setData(rows.map(toCandle));
+    if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + d.length, to: range.to + d.length }); // keep the view still
+    show();
+  } catch (e) {
+    done = true; $('status').textContent = 'โหลดย้อนหลังไม่ได้: ' + e.message;
+  } finally { busy = false; }
+}
+
+// scrolling near the left edge pulls older candles, like TradingView
+chart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && r.from < 20) loadOlder(); });
+
+// "All": daily candles back to the pair's first day on OKX. ponytail: forces 1D, since all of 1m is millions of calls
+$('all').onclick = async () => {
+  if (!/^1[DW]/.test($('bar').value)) { $('bar').value = '1Dutc'; await load(); }
+  const my = gen;
+  while (!done && rows.length && my === gen) { await loadOlder(); await sleep(150); } // stay under OKX's 20 requests / 2s
+  if (my === gen) chart.timeScale().fitContent();
+};
 
 $('sym').onchange = $('bar').onchange = load;
 load();
