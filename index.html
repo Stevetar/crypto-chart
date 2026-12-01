@@ -15,6 +15,10 @@
   #ohlc { font-variant-numeric: tabular-nums; }
   #emaKey { display: flex; gap: 8px; }
   #draw { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; }
+  #dtb { position: absolute; z-index: 5; display: flex; gap: 2px; align-items: center; padding: 4px; background: #1e222d; border: 1px solid #363a45; border-radius: 6px; box-shadow: 0 2px 8px #0008; }
+  #dtb > * { height: 30px; min-width: 30px; padding: 0 6px; font-size: 13px; }
+  #dtb input[type=color] { width: 30px; padding: 2px; }
+  #dtb .on { background: #2962ff; }
   #draw.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
   .tools { display: flex; gap: 4px; align-items: center; }
   #status, #sheetStatus { font-size: 12px; }
@@ -23,6 +27,7 @@
   #status, #sheetStatus { opacity: .7; }
   footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
   a { color: inherit; }
+  [hidden] { display: none !important; } /* else display:flex on #dtb / #emaKey wins and hidden things stay visible */
 </style>
 </head>
 <body>
@@ -45,15 +50,24 @@
     <select id="tool" aria-label="เครื่องมือวาด" title="เครื่องมือวาด (Esc ยกเลิก)">
       <option value="">✎ วาด</option>
       <optgroup label="Trend"><option value="trend">Trend line</option><option value="ray">Ray</option><option value="hline">เส้นแนวนอน</option><option value="channel">Parallel channel</option></optgroup>
-      <optgroup label="Chart pattern"><option value="abcd">ABCD</option><option value="xabcd">XABCD</option><option value="hs">Head &amp; Shoulders</option><option value="tri">Triangle</option></optgroup>
+      <optgroup label="Elliott Wave"><option value="ew5">Impulse (12345)</option><option value="ewabc">Correction (ABC)</option><option value="ewtri">Triangle (ABCDE)</option><option value="ewwxy">Double Combo (WXY)</option><option value="ewwxyxz">Triple Combo (WXYXZ)</option></optgroup>
     </select>
     <button id="undo" type="button" title="ย้อนเส้นล่าสุด (Ctrl+Z)" aria-label="ย้อนเส้นล่าสุด">↶</button>
-    <button id="clear" type="button">ลบเส้น</button>
+    <button id="clear" type="button" title="ลบเส้นที่เลือก (Delete) หรือทั้งหมด">ลบเส้น</button>
   </span>
   <span id="sheetStatus"></span>
   <span id="status"></span>
 </header>
-<div id="chart"><canvas id="draw"></canvas><div id="legend"><div id="ohlc"></div><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div></div>
+<div id="chart"><canvas id="draw"></canvas>
+<div id="dtb" hidden>
+  <input id="dColor" type="color" title="สีเส้น" aria-label="สีเส้น">
+  <button id="dText" type="button" title="ข้อความ" aria-label="ข้อความ">T</button>
+  <input id="dTextColor" type="color" title="สีข้อความ" aria-label="สีข้อความ">
+  <select id="dWidth" title="ความหนาเส้น" aria-label="ความหนาเส้น"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select>
+  <select id="dStyle" title="รูปแบบเส้น" aria-label="รูปแบบเส้น"><option value="solid">──</option><option value="dash">- - -</option><option value="dot">· · ·</option></select>
+  <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
+  <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
+</div><div id="legend"><div id="ohlc"></div><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX, CryptoCompare (index ก่อนปี 2020)</footer>
 
 <script>
@@ -355,15 +369,18 @@ $('all').onclick = async () => {
   if (my === gen) chart.timeScale().fitContent();
 };
 
-// ---- drawing tools: trend lines and chart patterns, anchored to time + price so they follow pan, zoom and timeframe ----
-const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, abcd: 4, xabcd: 5, hs: 7, tri: 4 }; // clicks per tool
-const NAMES = { abcd: 'ABCD', xabcd: 'XABCD', hs: ['', 'LS', '', 'H', '', 'RS', ''] };
-const cv = $('draw');
-let drawings = [], pending = null, hover = null, raf;
+// ---- drawing tools: trend lines and Elliott waves, anchored to time + price so they follow pan, zoom and timeframe ----
+const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, ew5: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6 }; // clicks per tool
+const NAMES = { ew5: ['', '1', '2', '3', '4', '5'], ewabc: ['', 'A', 'B', 'C'], ewtri: ['', 'A', 'B', 'C', 'D', 'E'], ewwxy: ['', 'W', 'X', 'Y'], ewwxyxz: ['', 'W', 'X', 'Y', 'X', 'Z'] };
+const cv = $('draw'), chartEl = $('chart');
+let drawings = [], pending = null, hover = null, raf, sel = -1, drag = null;
 const drawKey = () => 'draw:' + cur?.instId;
-function loadDrawings() { try { drawings = JSON.parse(localStorage.getItem(drawKey()) || '[]'); } catch { drawings = []; } setTool(''); }
+function loadDrawings() {
+  try { drawings = JSON.parse(localStorage.getItem(drawKey()) || '[]').filter(d => TOOLS[d.tool]); } catch { drawings = []; } // drop tools that no longer exist
+  sel = -1; drag = null; setTool('');
+}
 function saveDrawings() { try { localStorage.setItem(drawKey(), JSON.stringify(drawings)); } catch {} redraw(); }
-function setTool(t) { $('tool').value = t; pending = t ? { tool: t, pts: [] } : null; hover = null; cv.classList.toggle('on', !!t); redraw(); }
+function setTool(t) { $('tool').value = t; pending = t ? { tool: t, pts: [] } : null; hover = null; cv.classList.toggle('on', !!t); if (t) sel = -1; redraw(); }
 
 // time <-> x via the (fractional) bar index, so a point works on any timeframe and beyond the last bar
 const barTimes = () => rows.map(r => toCandle(r).time);
@@ -384,82 +401,170 @@ function xToTime(x, T) {
   const i = Math.max(0, Math.min(n - 2, Math.floor(L)));
   return T[i] + (L - i) * (T[i + 1] - T[i]);
 }
+const yAt = (a, b, x) => a.y + (b.y - a.y) * (x - a.x) / ((b.x - a.x) || 1e-9); // y on line a-b at x
+
+// Screen points + the line segments a drawing is made of (used both to paint and to hit-test)
+function geom(d, T, w) {
+  const q = d.pts.map(p => ({ x: timeToX(p.t, T), y: series.priceToCoordinate(p.p) }));
+  if (!q.length || q.some(p => p.x == null || p.y == null)) return null;
+  const n = q.length, segs = [];
+  if (d.tool === 'hline') segs.push([{ x: 0, y: q[0].y }, { x: w, y: q[0].y }]);
+  else if (d.tool === 'ray') { if (n > 1) { const x = q[1].x >= q[0].x ? w : 0; segs.push([q[0], { x, y: yAt(q[0], q[1], x) }]); } }
+  else if (d.tool === 'channel') {
+    if (n > 1) segs.push([q[0], q[1]]);
+    if (n > 2) { const dy = q[2].y - yAt(q[0], q[1], q[2].x); segs.push([{ x: q[0].x, y: q[0].y + dy }, { x: q[1].x, y: q[1].y + dy }]); }
+  } else for (let i = 1; i < n; i++) segs.push([q[i - 1], q[i]]); // trend + Elliott waves are polylines
+  return { q, segs };
+}
+
+// Elliott impulse hard rules, on prices of points 0..5. Returns the ones broken
+function elliottIssues(P) {
+  const s = P[1] > P[0] ? 1 : -1, len = i => Math.abs(P[i] - P[i - 1]), out = [];
+  if ((P[2] - P[0]) * s <= 0) out.push('คลื่น 2 ย่อเกินจุดเริ่มคลื่น 1');
+  if (len(3) < len(1) && len(3) < len(5)) out.push('คลื่น 3 สั้นที่สุด');
+  if ((P[4] - P[1]) * s <= 0) out.push('คลื่น 4 ทับโซนคลื่น 1');
+  return out;
+}
 
 const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
 function paint() {
-  const w = chart.timeScale().width(), h = $('chart').clientHeight - chart.timeScale().height(), dpr = devicePixelRatio || 1;
+  const w = chart.timeScale().width(), h = chartEl.clientHeight - chart.timeScale().height(), dpr = devicePixelRatio || 1;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.width = w + 'px'; cv.style.height = h + 'px';
   }
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
   const T = barTimes();
-  const list = pending ? [...drawings, { tool: pending.tool, pts: hover ? [...pending.pts, hover] : pending.pts, live: true }] : drawings;
-  for (const d of list) {
-    const q = d.pts.map(p => ({ x: timeToX(p.t, T), y: series.priceToCoordinate(p.p) }));
-    if (!q.length || q.some(p => p.x == null || p.y == null)) continue; // a tool just picked has no points yet
-    shape(g, d, q, w);
-  }
+  const list = drawings.map((d, i) => ({ ...d, picked: i === sel }));
+  if (pending) list.push({ tool: pending.tool, pts: hover ? [...pending.pts, hover] : pending.pts, picked: true });
+  let box = null;
+  list.forEach((d, i) => { const ge = geom(d, T, w); if (!ge) return; shape(g, d, ge, w); if (i === sel) box = ge.q; });
+  placeToolbar(box, w);
+}
+// floating toolbar above the selected drawing (hidden while dragging or drawing)
+function placeToolbar(q, w) {
+  const tb = $('dtb');
+  tb.hidden = !q || !!drag || !!pending;
+  if (tb.hidden) return;
+  const d = drawings[sel], top = Math.min(...q.map(p => p.y)), left = Math.min(...q.map(p => p.x));
+  tb.style.left = Math.max(4, Math.min(left, w - tb.offsetWidth - 4)) + 'px';
+  tb.style.top = (top - tb.offsetHeight - 16 >= 0 ? top - tb.offsetHeight - 16 : Math.max(...q.map(p => p.y)) + 16) + 'px'; // below if no room above
+  $('dColor').value = d.color || '#2962ff'; $('dTextColor').value = d.textColor || '#d1d4dc';
+  $('dWidth').value = String(Math.round(d.width || 2)); $('dStyle').value = d.style || 'solid';
+  $('dLock').textContent = d.locked ? '🔒' : '🔓'; $('dLock').classList.toggle('on', !!d.locked); $('dText').classList.toggle('on', !!d.text);
 }
 
-function shape(g, d, q, w) {
-  g.strokeStyle = '#2962ff'; g.fillStyle = 'rgba(41,98,255,.15)'; g.lineWidth = 1.5; g.font = '12px system-ui, sans-serif';
-  const line = (a, b) => { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); };
-  const yAt = (a, b, x) => a.y + (b.y - a.y) * (x - a.x) / ((b.x - a.x) || 1e-9); // y on line a-b at x
-  const poly = (ps, fill) => { g.beginPath(); ps.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); if (fill) { g.closePath(); g.fill(); } else g.stroke(); };
-  const label = (txt, i) => { // above a peak, below a trough
-    const p = q[i], nb = [q[i - 1], q[i + 1]].filter(Boolean), peak = nb.every(n => p.y <= n.y);
-    g.fillStyle = '#d1d4dc'; g.textAlign = 'center'; g.fillText(txt, p.x, peak ? p.y - 8 : p.y + 16); g.fillStyle = 'rgba(41,98,255,.15)';
-  };
-  const n = q.length, t = d.tool;
-  if (t === 'trend' && n > 1) line(q[0], q[1]);
-  if (t === 'ray' && n > 1) { const x = q[1].x >= q[0].x ? w : 0; line(q[0], { x, y: yAt(q[0], q[1], x) }); }
+function shape(g, d, { q, segs }, w) {
+  const blue = d.color || '#2962ff', ink = d.textColor || '#d1d4dc', t = d.tool, names = NAMES[t], lw = d.width || 1.5;
+  g.strokeStyle = blue; g.lineWidth = d.picked ? lw + 1 : lw; g.setLineDash(d.style === 'dash' ? [6, 4] : d.style === 'dot' ? [1.5, 3] : []); g.font = '12px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const [a, b] of segs) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+  g.setLineDash([]);
+  if (t === 'channel' && segs.length === 2) { // shade between the two rails
+    const [[a, b], [c, e]] = segs; g.fillStyle = blue; g.globalAlpha = .15;
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(e.x, e.y); g.lineTo(c.x, c.y); g.closePath(); g.fill(); g.globalAlpha = 1;
+  }
+  if (d.text) { const [a, b] = segs[0] || [q[0], q[0]]; g.fillStyle = ink; g.textAlign = 'center'; g.fillText(d.text, (a.x + b.x) / 2, (a.y + b.y) / 2 - 10); } // text sits on the first line
   if (t === 'hline') {
-    line({ x: 0, y: q[0].y }, { x: w, y: q[0].y });
-    const p = d.pts[0].p; g.fillStyle = '#2962ff'; g.textAlign = 'right';
-    g.fillText(p.toLocaleString(undefined, { maximumFractionDigits: p < 1 ? 5 : p < 10 ? 4 : 2 }), w - 4, q[0].y - 4);
+    const p = d.pts[0].p; g.fillStyle = blue; g.textAlign = 'right';
+    g.fillText(p.toLocaleString(undefined, { maximumFractionDigits: p < 1 ? 5 : p < 10 ? 4 : 2 }), w - 4, q[0].y - 9);
   }
-  if (t === 'channel' && n > 1) {
-    line(q[0], q[1]);
-    if (n > 2) { const dy = q[2].y - yAt(q[0], q[1], q[2].x), a = { x: q[0].x, y: q[0].y + dy }, b = { x: q[1].x, y: q[1].y + dy }; line(a, b); poly([q[0], q[1], b, a], true); }
+  if (names) q.forEach((p, i) => { // wave labels in a circle: above a peak, below a trough
+    if (!names[i]) return;
+    const nb = [q[i - 1], q[i + 1]].filter(Boolean), peak = nb.every(o => p.y <= o.y), y = peak ? p.y - 14 : p.y + 14;
+    g.fillStyle = '#131722'; g.beginPath(); g.arc(p.x, y, 9, 0, 7); g.fill(); g.lineWidth = 1; g.stroke();
+    g.fillStyle = ink; g.fillText(names[i], p.x, y);
+  });
+  if (t === 'ew5' && q.length === 6) {
+    const bad = elliottIssues(d.pts.map(p => p.p));
+    if (bad.length) { g.fillStyle = '#ef5350'; g.textAlign = 'left'; g.fillText('⚠ ผิดกฎ Elliott: ' + bad.join(', '), Math.min(q[5].x + 12, w - 260), q[5].y); }
   }
-  if (t === 'abcd' || t === 'xabcd' || t === 'hs' || t === 'tri') {
-    if (t === 'xabcd') { if (n > 2) poly(q.slice(0, 3), true); if (n > 4) poly(q.slice(2, 5), true); }
-    if (n > 1) poly(q);
-    if (t === 'hs' && n > 4) { const x2 = (q[6] || q[4]).x; line({ x: q[0].x, y: yAt(q[2], q[4], q[0].x) }, { x: x2, y: yAt(q[2], q[4], x2) }); } // neckline through the two troughs
-    if (t === 'tri' && n > 3) { line(q[0], { x: w, y: yAt(q[0], q[2], w) }); line(q[1], { x: w, y: yAt(q[1], q[3], w) }); } // the two converging sides
-    const names = NAMES[t];
-    if (names) q.forEach((_, i) => names[i] && label(names[i], i));
-  }
-  if (d.live) { g.fillStyle = '#2962ff'; q.forEach(p => { g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); }); } // dots while placing
+  if (d.picked && !d.locked) { g.fillStyle = blue; q.forEach(p => { g.beginPath(); g.arc(p.x, p.y, 4, 0, 7); g.fill(); }); } // handles to drag
 }
 
-function pointAt(e) {
-  const r = cv.getBoundingClientRect(), t = xToTime(e.clientX - r.left, barTimes()), p = series.coordinateToPrice(e.clientY - r.top);
-  return t == null || p == null ? null : { t, p };
-}
+// ---- placing new points (canvas takes the pointer only while a tool is picked) ----
+function local(e) { const r = cv.getBoundingClientRect(), pt = e.touches ? e.touches[0] : e; return { x: pt.clientX - r.left, y: pt.clientY - r.top }; }
+function pointAt(e) { const { x, y } = local(e), t = xToTime(x, barTimes()), p = series.coordinateToPrice(y); return t == null || p == null ? null : { t, p }; }
 cv.onpointerdown = e => {
   if (!pending) return;
   e.preventDefault();
   const p = pointAt(e);
   if (!p) return;
   pending.pts.push(p);
-  if (pending.pts.length === TOOLS[pending.tool]) { drawings.push({ tool: pending.tool, pts: pending.pts }); saveDrawings(); setTool(''); }
+  if (pending.pts.length === TOOLS[pending.tool]) { drawings.push({ tool: pending.tool, pts: pending.pts }); sel = drawings.length - 1; saveDrawings(); setTool(''); sel = drawings.length - 1; redraw(); }
   else redraw();
 };
 cv.onpointermove = e => { if (pending?.pts.length) { hover = pointAt(e); redraw(); } };
-$('tool').onchange = e => setTool(e.target.value);
-$('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw(); } else if (drawings.length) { drawings.pop(); saveDrawings(); } };
-$('clear').onclick = () => { if (drawings.length && confirm(`ลบเส้นทั้งหมด ${drawings.length} เส้นของ ${cur.instId}?`)) { drawings = []; saveDrawings(); } };
+
+// ---- selecting and dragging existing drawings: a handle moves one point, a line moves the whole drawing ----
+const distSeg = (x, y, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy, u = L ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / L)) : 0; return Math.hypot(a.x + u * dx - x, a.y + u * dy - y); };
+function hitTest(x, y, touch) {
+  const T = barTimes(), w = chart.timeScale().width(), r = touch ? 16 : 7; // fingers need a bigger target
+  if (x > w) return null; // price axis
+  const order = drawings.map((_, i) => drawings.length - 1 - i); // topmost first...
+  if (sel >= 0) order.unshift(sel); // ...but the selected one wins where lines overlap (crowded phone screens)
+  for (const i of order) {
+    const ge = geom(drawings[i], T, w);
+    if (!ge) continue;
+    const k = ge.q.findIndex(p => Math.hypot(p.x - x, p.y - y) <= r + 2);
+    if (k >= 0) return { i, k };
+    if (ge.segs.some(([a, b]) => distSeg(x, y, a, b) <= r)) return { i, k: -1 };
+  }
+  return null;
+}
+// Capture phase, so a hit never reaches the chart (no pan while dragging a line); a miss passes through untouched
+function grab(e) {
+  if (pending || (e.button ?? 0) !== 0 || e.target.closest?.('#dtb')) return;
+  const { x, y } = local(e), hit = hitTest(x, y, e.pointerType === 'touch' || !!e.touches);
+  if (!hit) { if (e.type === 'pointerdown' && sel >= 0) { sel = -1; redraw(); } return; }
+  e.stopPropagation(); if (e.cancelable) e.preventDefault();
+  if (e.type !== 'pointerdown') return; // mousedown / touchstart are only blocked from the chart
+  sel = hit.i;
+  if (drawings[hit.i].locked) return redraw(); // locked: select (toolbar) but never move
+  drag = { ...hit, x, y, id: e.pointerId, orig: drawings[hit.i].pts.map(p => ({ ...p })), moved: false };
+  redraw();
+}
+['pointerdown', 'mousedown', 'touchstart'].forEach(ev => chartEl.addEventListener(ev, grab, { capture: true, passive: false }));
+addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) {
+    if (!pending && !drag && e.pointerType === 'mouse' && chartEl.contains(e.target)) { const { x, y } = local(e); chartEl.style.cursor = hitTest(x, y) ? 'move' : ''; }
+    return;
+  }
+  const { x, y } = local(e), dx = x - drag.x, dy = y - drag.y, T = barTimes();
+  if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+  drawings[drag.i].pts = drag.orig.map((p, j) => {
+    if (drag.k >= 0 && j !== drag.k) return p;
+    const t = xToTime(timeToX(p.t, T) + dx, T), pr = series.coordinateToPrice(series.priceToCoordinate(p.p) + dy);
+    return t == null || pr == null ? p : { t, p: pr };
+  });
+  redraw();
+});
+const drop = e => { if (drag && e.pointerId === drag.id) { if (drag.moved) saveDrawings(); drag = null; } };
+addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
+
+$('tool').onchange = e => { setTool(e.target.value); e.target.blur(); }; // focus left on the dropdown would swallow Esc
+const edit = (k, v) => { if (sel < 0) return; if (v === undefined || v === '') delete drawings[sel][k]; else drawings[sel][k] = v; saveDrawings(); };
+$('dColor').oninput = e => edit('color', e.target.value);
+$('dTextColor').oninput = e => edit('textColor', e.target.value);
+$('dWidth').onchange = e => edit('width', +e.target.value);
+$('dStyle').onchange = e => edit('style', e.target.value === 'solid' ? undefined : e.target.value);
+$('dLock').onclick = () => edit('locked', drawings[sel]?.locked ? undefined : true);
+$('dText').onclick = () => { if (sel < 0) return; const v = prompt('ข้อความบนเส้น (เว้นว่างเพื่อลบ)', drawings[sel].text || ''); if (v !== null) edit('text', v.trim()); };
+$('dDel').onclick = () => $('clear').click();
+$('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw(); } else if (drawings.length) { drawings.pop(); sel = -1; saveDrawings(); } };
+$('clear').onclick = () => {
+  if (sel >= 0) { drawings.splice(sel, 1); sel = -1; saveDrawings(); } // the selected one only
+  else if (drawings.length && confirm(`ลบเส้นทั้งหมด ${drawings.length} เส้นของ ${cur.instId}?`)) { drawings = []; saveDrawings(); }
+};
 addEventListener('keydown', e => {
   if (e.target.matches?.('input, select, textarea')) return;
-  if (e.key === 'Escape') setTool('');
+  if (e.key === 'Escape') { setTool(''); sel = -1; redraw(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { e.preventDefault(); $('clear').click(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('undo').click(); }
 });
 // anything that moves the view moves the drawings (vertical price-axis drags fire none of the chart events)
 chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
 chart.timeScale().subscribeSizeChange(redraw);
-['wheel', 'pointermove', 'pointerup'].forEach(ev => $('chart').addEventListener(ev, redraw, { passive: true }));
+['wheel', 'pointermove', 'pointerup'].forEach(ev => chartEl.addEventListener(ev, redraw, { passive: true }));
 
 $('imp').onclick = () => $('file').click();
 $('file').onchange = async e => {

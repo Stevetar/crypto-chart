@@ -75,6 +75,17 @@ assert.deepEqual(r[3].slice(2).map(x => +x.toFixed(4)), [50, +(100 - 100 / 6).to
 const em = await p.evaluate(() => [ema([1, 2, 3, 4, 5], 3).slice(2), ema(Array(300).fill(7), 200).at(-1), ema([1, 2], 3).length, emaLines.length]);
 assert.deepEqual(em[0], [2, 3, 4]); assert.ok(Math.abs(em[1] - 7) < 1e-9, 'flat price -> flat EMA'); assert.equal(em[2], 0, 'not enough bars -> nothing'); assert.equal(em[3], 4);
 
+// Elliott impulse hard rules (points 0..5)
+const ew = await p.evaluate(() => [
+  elliottIssues([100, 120, 110, 150, 135, 160]),   // valid up impulse
+  elliottIssues([160, 140, 150, 110, 125, 100]),   // valid down impulse
+  elliottIssues([100, 120, 95, 130, 118, 160]),    // wave 2 below start, wave 4 into wave 1
+  elliottIssues([100, 130, 125, 140, 135, 170]),   // wave 3 shortest (15 vs 30 and 35), other rules fine
+]);
+assert.deepEqual(ew[0], []); assert.deepEqual(ew[1], []);
+assert.deepEqual(ew[2], ['คลื่น 2 ย่อเกินจุดเริ่มคลื่น 1', 'คลื่น 4 ทับโซนคลื่น 1']);
+assert.deepEqual(ew[3], ['คลื่น 3 สั้นที่สุด']);
+
 // Trade import: date formats people actually have in Excel
 const pt = await p.evaluate(() => [
   parseTime('15/03/2024 14:30'), parseTime('15/03/2567 14:30'), new Date(2024, 2, 15, 14, 30).getTime(),
