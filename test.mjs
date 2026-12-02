@@ -99,6 +99,11 @@ assert.deepEqual(fx[0].map(f => f[0]), [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1
 assert.deepEqual(fx[0].filter(f => [0, 1, 1.618, 4.236].includes(f[0])), [[0, 150], [1, 250], [1.618, 311.8], [4.236, 573.6]], 'up move');
 assert.deepEqual(fx[1].filter(f => [0, 1, 1.618].includes(f[0])), [[0, 150], [1, 50], [1.618, -11.8]], 'down move projects down');
 
+// candle countdown
+const cdv = await p.evaluate(() => [fmtLeft(45e3), fmtLeft(3725e3), fmtLeft((2 * 86400 + 5 * 3600 + 59) * 1e3), fmtLeft(-5e3),
+  barLeft(Date.UTC(2026, 0, 1, 10), '1H', Date.UTC(2026, 0, 1, 10, 47, 30)), barLeft(Date.UTC(2026, 0, 5), '1Wutc', Date.UTC(2026, 0, 6))]);
+assert.deepEqual(cdv, ['00:45', '01:02:05', '2d 05h', '00:00', 750e3, 6 * 864e5]);
+
 // Trade import: date formats people actually have in Excel
 const pt = await p.evaluate(() => [
   parseTime('15/03/2024 14:30'), parseTime('15/03/2567 14:30'), new Date(2024, 2, 15, 14, 30).getTime(),
