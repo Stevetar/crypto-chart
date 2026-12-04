@@ -99,6 +99,15 @@ assert.deepEqual(fx[0].map(f => f[0]), [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1
 assert.deepEqual(fx[0].filter(f => [0, 1, 1.618, 4.236].includes(f[0])), [[0, 150], [1, 250], [1.618, 311.8], [4.236, 573.6]], 'up move');
 assert.deepEqual(fx[1].filter(f => [0, 1, 1.618].includes(f[0])), [[0, 150], [1, 50], [1.618, -11.8]], 'down move projects down');
 
+// Diagonal rules: overlap of 4 into 1 is fine, 4 below 2 is not
+const dg = await p.evaluate(() => [
+  diagonalIssues([100, 120, 105, 135, 108, 150]), diagonalType([100, 120, 105, 135, 108, 150]),   // expanding, 4 overlaps 1: ok
+  diagonalIssues([100, 130, 110, 130, 118, 125]), diagonalType([100, 130, 110, 130, 118, 125]),   // contracting: ok
+  diagonalIssues([100, 120, 105, 135, 103, 150]),                                                 // 4 below 2
+  diagonalIssues([100, 120, 95, 135, 108, 150]),                                                  // 2 below start
+]);
+assert.deepEqual(dg, [[], 'Expanding Diagonal', [], 'Contracting Diagonal', ['คลื่น 4 ลงเลยจุด 2'], ['คลื่น 2 ย่อเกินจุดเริ่มคลื่น 1']]); // 4 (108) is above 2 (95), so only rule 2 breaks
+
 // candle countdown
 const cdv = await p.evaluate(() => [fmtLeft(45e3), fmtLeft(3725e3), fmtLeft((2 * 86400 + 5 * 3600 + 59) * 1e3), fmtLeft(-5e3),
   barLeft(Date.UTC(2026, 0, 1, 10), '1H', Date.UTC(2026, 0, 1, 10, 47, 30)), barLeft(Date.UTC(2026, 0, 5), '1Wutc', Date.UTC(2026, 0, 6))]);

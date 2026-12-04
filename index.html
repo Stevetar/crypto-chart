@@ -48,11 +48,11 @@
   <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
   <button id="sheet" type="button">ชีท</button>
   <span class="tools">
-    <select id="tool" aria-label="เครื่องมือวาด" title="เครื่องมือวาด (Esc ยกเลิก)">
+    <select id="tool" aria-label="เครื่องมือวาด" title="ปุ่มลัด: Alt+T Trend · Alt+R Ray · Alt+H แนวนอน · Alt+C Channel · Alt+F Fib · Alt+E Fib Ext · Alt+W Impulse · Alt+D Diagonal · Ctrl+C/V คัดลอก/วาง · Ctrl+D ทำซ้ำ · Ctrl+Z ย้อน · Delete ลบ · Esc ยกเลิก">
       <option value="">✎ วาด</option>
       <optgroup label="Trend"><option value="trend">Trend line</option><option value="ray">Ray</option><option value="hline">เส้นแนวนอน</option><option value="channel">Parallel channel</option></optgroup>
       <optgroup label="Fibonacci"><option value="fib">Fib Retracement</option><option value="fibext">Fib Extension (Trend-Based)</option></optgroup>
-      <optgroup label="Elliott Wave"><option value="ew5">Impulse (12345)</option><option value="ewabc">Correction (ABC)</option><option value="ewtri">Triangle (ABCDE)</option><option value="ewwxy">Double Combo (WXY)</option><option value="ewwxyxz">Triple Combo (WXYXZ)</option></optgroup>
+      <optgroup label="Elliott Wave"><option value="ew5">Impulse (12345)</option><option value="ewdiag">Diagonal (12345)</option><option value="ewabc">Correction (ABC)</option><option value="ewtri">Triangle (ABCDE)</option><option value="ewwxy">Double Combo (WXY)</option><option value="ewwxyxz">Triple Combo (WXYXZ)</option></optgroup>
     </select>
     <button id="undo" type="button" title="ย้อนเส้นล่าสุด (Ctrl+Z)" aria-label="ย้อนเส้นล่าสุด">↶</button>
     <button id="clear" type="button" title="ลบเส้นที่เลือก (Delete) หรือทั้งหมด">ลบเส้น</button>
@@ -67,6 +67,7 @@
   <input id="dTextColor" type="color" title="สีข้อความ" aria-label="สีข้อความ">
   <select id="dWidth" title="ความหนาเส้น" aria-label="ความหนาเส้น"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select>
   <select id="dStyle" title="รูปแบบเส้น" aria-label="รูปแบบเส้น"><option value="solid">──</option><option value="dash">- - -</option><option value="dot">· · ·</option></select>
+  <button id="dCopy" type="button" title="ทำซ้ำ (Ctrl+D)" aria-label="ทำซ้ำ">⧉</button>
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
 </div><div id="legend"><div id="ohlc"></div><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="cd" hidden></div></div>
@@ -372,8 +373,8 @@ $('all').onclick = async () => {
 };
 
 // ---- drawing tools: trend lines and Elliott waves, anchored to time + price so they follow pan, zoom and timeframe ----
-const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, fib: 2, fibext: 3, ew5: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6 }; // clicks per tool
-const NAMES = { ew5: ['', '1', '2', '3', '4', '5'], ewabc: ['', 'A', 'B', 'C'], ewtri: ['', 'A', 'B', 'C', 'D', 'E'], ewwxy: ['', 'W', 'X', 'Y'], ewwxyxz: ['', 'W', 'X', 'Y', 'X', 'Z'] };
+const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, fib: 2, fibext: 3, ew5: 6, ewdiag: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6 }; // clicks per tool
+const NAMES = { ew5: ['', '1', '2', '3', '4', '5'], ewdiag: ['', '1', '2', '3', '4', '5'], ewabc: ['', 'A', 'B', 'C'], ewtri: ['', 'A', 'B', 'C', 'D', 'E'], ewwxy: ['', 'W', 'X', 'Y'], ewwxyxz: ['', 'W', 'X', 'Y', 'X', 'Z'] };
 const cv = $('draw'), chartEl = $('chart');
 let drawings = [], pending = null, hover = null, raf, sel = -1, drag = null;
 const drawKey = () => 'draw:' + cur?.instId;
@@ -382,7 +383,7 @@ function loadDrawings() {
   sel = -1; drag = null; setTool('');
 }
 function saveDrawings() { try { localStorage.setItem(drawKey(), JSON.stringify(drawings)); } catch {} redraw(); }
-function setTool(t) { $('tool').value = t; pending = t ? { tool: t, pts: [] } : null; hover = null; cv.classList.toggle('on', !!t); if (t) sel = -1; redraw(); }
+function setTool(t) { $('tool').value = t; pending = t ? { tool: t, pts: [] } : null; hover = null; cv.classList.toggle('on', !!t); if (t) { sel = -1; $('dtb').hidden = true; } redraw(); } // hide now, not next frame, so a quick first tap can't land on it
 
 // time <-> x via the (fractional) bar index, so a point works on any timeframe and beyond the last bar
 const barTimes = () => rows.map(r => toCandle(r).time);
@@ -442,6 +443,15 @@ function elliottIssues(P) {
   return out;
 }
 
+// Diagonal (wedge): 4 may overlap 1, but 2 stays above the start, 4 stays above the end of 2 (start of 3), 3 is never the shortest
+function diagonalIssues(P) {
+  const s = P[1] > P[0] ? 1 : -1, len = i => Math.abs(P[i] - P[i - 1]), out = [];
+  if ((P[2] - P[0]) * s <= 0) out.push('คลื่น 2 ย่อเกินจุดเริ่มคลื่น 1');
+  if ((P[4] - P[2]) * s <= 0) out.push('คลื่น 4 ลงเลยจุด 2');
+  if (len(3) < len(1) && len(3) < len(5)) out.push('คลื่น 3 สั้นที่สุด');
+  return out;
+}
+const diagonalType = P => Math.abs(P[3] - P[2]) > Math.abs(P[1] - P[0]) ? 'Expanding Diagonal' : 'Contracting Diagonal';
 const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
 
 // ---- candle countdown under the last-price label, like TradingView ----
@@ -535,9 +545,16 @@ function shape(g, d, { q, segs }, w) {
     g.fillStyle = '#131722'; g.beginPath(); g.arc(p.x, y, 9, 0, 7); g.fill(); g.lineWidth = 1; g.stroke();
     g.fillStyle = ink; g.fillText(names[i], p.x, y);
   });
-  if (t === 'ew5' && q.length === 6) {
-    const bad = elliottIssues(d.pts.map(p => p.p));
-    if (bad.length) { g.fillStyle = '#ef5350'; g.textAlign = 'left'; g.fillText('⚠ ผิดกฎ Elliott: ' + bad.join(', '), Math.min(q[5].x + 12, w - 260), q[5].y); }
+  if (t === 'ewdiag' && q.length > 4) { // dashed wedge lines 1-3 and 2-4, extended right
+    g.setLineDash([5, 4]); g.lineWidth = 1;
+    for (const [a, b] of [[q[1], q[3]], [q[2], q[4]]]) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(w, yAt(a, b, w)); g.stroke(); }
+    g.setLineDash([]);
+  }
+  if ((t === 'ew5' || t === 'ewdiag') && q.length === 6) {
+    const P = d.pts.map(p => p.p), bad = t === 'ew5' ? elliottIssues(P) : diagonalIssues(P), x = Math.min(q[5].x + 14, w - 260);
+    g.textAlign = 'left';
+    if (t === 'ewdiag') { g.fillStyle = ink; g.fillText(diagonalType(P), x, q[5].y - (bad.length ? 9 : 0)); }
+    if (bad.length) { g.fillStyle = '#ef5350'; g.fillText('⚠ ผิดกฎ Elliott: ' + bad.join(', '), x, q[5].y + (t === 'ewdiag' ? 9 : 0)); }
   }
   if (d.picked && !d.locked) { g.fillStyle = blue; q.forEach(p => { g.beginPath(); g.arc(p.x, p.y, 4, 0, 7); g.fill(); }); } // handles to drag
 }
@@ -611,6 +628,16 @@ $('dStyle').onchange = e => edit('style', e.target.value === 'solid' ? undefined
 $('dLock').onclick = () => edit('locked', drawings[sel]?.locked ? undefined : true);
 $('dText').onclick = () => { if (sel < 0) return; const v = prompt('ข้อความบนเส้น (เว้นว่างเพื่อลบ)', drawings[sel].text || ''); if (v !== null) edit('text', v.trim()); };
 $('dDel').onclick = () => $('clear').click();
+// copy / paste: the paste lands 5 bars to the right so it doesn't hide the original
+let clip = null;
+const copySel = () => { if (sel >= 0) clip = JSON.parse(JSON.stringify(drawings[sel])); return !!clip; };
+function paste() {
+  if (!clip) return;
+  const shift = 5 * (BAR_MS[cur.bar] || 36e5) / 1000, d = JSON.parse(JSON.stringify(clip));
+  d.pts = d.pts.map(p => ({ t: p.t + shift, p: p.p })); delete d.locked;
+  drawings.push(d); sel = drawings.length - 1; clip = d; saveDrawings(); // next paste steps on from this one
+}
+$('dCopy').onclick = () => { if (copySel()) paste(); };
 $('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw(); } else if (drawings.length) { drawings.pop(); sel = -1; saveDrawings(); } };
 $('clear').onclick = () => {
   if (sel >= 0) { drawings.splice(sel, 1); sel = -1; saveDrawings(); } // the selected one only
@@ -620,7 +647,14 @@ addEventListener('keydown', e => {
   if (e.target.matches?.('input, select, textarea')) return;
   if (e.key === 'Escape') { setTool(''); sel = -1; redraw(); }
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { e.preventDefault(); $('clear').click(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('undo').click(); }
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (mod && k === 'z') { e.preventDefault(); $('undo').click(); }
+  if (mod && k === 'c' && sel >= 0 && !getSelection()?.toString()) { e.preventDefault(); copySel(); } // leave normal text copy alone
+  if (mod && k === 'v' && clip) { e.preventDefault(); paste(); }
+  if (mod && k === 'd' && sel >= 0) { e.preventDefault(); $('dCopy').click(); }
+  // tool shortcuts, TradingView style (e.code so they work with Thai keyboard layout / Mac Option too)
+  const tool = e.altKey && !mod && { KeyT: 'trend', KeyR: 'ray', KeyH: 'hline', KeyC: 'channel', KeyF: 'fib', KeyE: 'fibext', KeyW: 'ew5', KeyD: 'ewdiag' }[e.code];
+  if (tool) { e.preventDefault(); setTool(tool); }
 });
 // anything that moves the view moves the drawings (vertical price-axis drags fire none of the chart events)
 chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
