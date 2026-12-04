@@ -108,6 +108,12 @@ const dg = await p.evaluate(() => [
 ]);
 assert.deepEqual(dg, [[], 'Expanding Diagonal', [], 'Contracting Diagonal', ['คลื่น 4 ลงเลยจุด 2'], ['คลื่น 2 ย่อเกินจุดเริ่มคลื่น 1']]); // 4 (108) is above 2 (95), so only rule 2 breaks
 
+// close-price rule check: close of the bar a point sits in, drawn price beyond the data
+const cl = await p.evaluate(() => [closeAt(toCandle(rows[1]).time + 10, 999), +rows[1][4], closeAt(toCandle(rows.at(-1)).time + 10 * BAR_MS[cur.bar] / 1000, 999), closeAt(toCandle(rows[0]).time - 1, 7)]);
+assert.equal(cl[0], cl[1], 'inside a bar -> its close'); assert.equal(cl[2], 999, 'past the last bar -> drawn price'); assert.equal(cl[3], 7, 'before the first bar -> drawn price');
+// RSI lives in its own pane
+assert.equal(await p.evaluate(() => chart.panes().length), 2, 'price pane + RSI pane');
+
 // candle countdown
 const cdv = await p.evaluate(() => [fmtLeft(45e3), fmtLeft(3725e3), fmtLeft((2 * 86400 + 5 * 3600 + 59) * 1e3), fmtLeft(-5e3),
   barLeft(Date.UTC(2026, 0, 1, 10), '1H', Date.UTC(2026, 0, 1, 10, 47, 30)), barLeft(Date.UTC(2026, 0, 5), '1Wutc', Date.UTC(2026, 0, 6))]);
@@ -132,7 +138,7 @@ if (xlsxLib) {
     'oops,BTCUSDT,HOLD,1,1\n') });
   await p.waitForFunction(() => document.getElementById('status').textContent.includes('นำเข้า'));
   assert.match(await p.textContent('#status'), /นำเข้า 3 รายการ/);
-  const mk = await p.evaluate(() => series.markers().map(m => [m.time - TZ, m.shape, m.text]));
+  const mk = await p.evaluate(() => markersApi.markers().map(m => [m.time - TZ, m.shape, m.text]));
   assert.deepEqual(mk, [[1699996400, 'arrowUp', 'ซื้อ ' + (36500.5).toLocaleString()], [1700000000, 'arrowDown', 'ขาย ' + (37000).toLocaleString()]]);
   assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('trades')).length), 3, 'remembered across reloads');
 
@@ -177,7 +183,7 @@ if (xlsxLib) {
   assert.equal(cl['BTC 42978.1'], true, 'open in Crypto tab but Result in Crypto(old) -> closed');
   assert.equal(cl['ETH 2456.5'], false, 'Crypto tab only: holding'); assert.equal(cl['BTC 78557'], false, 'no Result: holding');
   assert.equal(cl['SOL 130.8'], true);
-  const col = await p.evaluate(() => { const t = trades; trades = [{ ms: +rows.at(-1)[0], side: 'buy', price: 1, sym: '', closed: true }, { ms: +rows.at(-2)[0], side: 'buy', price: 2, sym: '', closed: false }]; marks(); const m = series.markers().map(m => m.color); trades = t; marks(); return m; });
+  const col = await p.evaluate(() => { const t = trades; trades = [{ ms: +rows.at(-1)[0], side: 'buy', price: 1, sym: '', closed: true }, { ms: +rows.at(-2)[0], side: 'buy', price: 2, sym: '', closed: false }]; marks(); const m = markersApi.markers().map(m => m.color); trades = t; marks(); return m; });
   assert.deepEqual(col, ['#26a69a', '#ef5350'], 'holding green, closed red');
   assert.equal(await p.evaluate(() => typeof sheetTimer), 'number', 'keeps polling');
   // a sheet with no day >12 stays day-first (Thai default)

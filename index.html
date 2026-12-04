@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Crypto Chart</title>
-<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script src="https://unpkg.com/lightweight-charts@5.2.1/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   html, body { margin: 0; height: 100%; background: #131722; color: #d1d4dc; font: 14px system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
@@ -24,7 +24,7 @@
   #status, #sheetStatus { font-size: 12px; }
   @media (min-width: 900px) { #status { margin-left: auto; } header { flex-wrap: nowrap; } }
   #cd { position: absolute; z-index: 3; pointer-events: none; font: 11px/16px system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #fff; text-align: center; border-radius: 0 0 2px 2px; }
-  #rsiVal { position: absolute; left: 8px; top: 74%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
+  #rsiVal { position: absolute; left: 8px; top: 76%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
   #status, #sheetStatus { opacity: .7; }
   footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
   a { color: inherit; }
@@ -67,6 +67,7 @@
   <input id="dTextColor" type="color" title="สีข้อความ" aria-label="สีข้อความ">
   <select id="dWidth" title="ความหนาเส้น" aria-label="ความหนาเส้น"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select>
   <select id="dStyle" title="รูปแบบเส้น" aria-label="รูปแบบเส้น"><option value="solid">──</option><option value="dash">- - -</option><option value="dot">· · ·</option></select>
+  <button id="dClose" type="button" title="เช็กกฎ Elliott จากราคาปิดของแท่ง แทนจุดที่วาด (ไส้เทียน)" aria-label="ใช้ราคาปิด">ปิด</button>
   <button id="dCopy" type="button" title="ทำซ้ำ (Ctrl+D)" aria-label="ทำซ้ำ">⧉</button>
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
@@ -84,16 +85,24 @@ const chart = LightweightCharts.createChart(document.getElementById('chart'), {
   grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
   timeScale: { timeVisible: true, minBarSpacing: 0.01 }, // default 0.5px/bar can't fit 16 years of daily bars, so ทั้งหมด couldn't show it all
 });
-const series = chart.addCandlestickSeries();
-// ponytail: lightweight-charts v4 has no panes, so RSI sits on its own overlay scale in the bottom 25%. v5 panes if we add more oscillators
-const rsiLine = chart.addLineSeries({ priceScaleId: 'rsi', color: '#b388ff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
-  autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }); // fixed 0-100 so the 30/70 lines always show
-chart.priceScale('rsi').applyOptions({ scaleMargins: { top: 0.78, bottom: 0.02 } });
-[70, 30].forEach(price => rsiLine.createPriceLine({ price, color: '#787b86', lineStyle: 2, lineWidth: 1, axisLabelVisible: false }));
-const layout = on => {
-  rsiLine.applyOptions({ visible: on }); document.getElementById('rsiVal').hidden = !on;
-  chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: on ? 0.27 : 0.08 } });
-};
+const LC = LightweightCharts;
+const series = chart.addSeries(LC.CandlestickSeries);
+const markersApi = LC.createSeriesMarkers(series, []);
+// RSI in its own pane with its own 0-100 axis, like TradingView. The checkbox adds / removes the whole pane
+let rsiLine = null;
+function layout(on) {
+  if (on && !rsiLine) {
+    rsiLine = chart.addSeries(LC.LineSeries, { color: '#b388ff', lineWidth: 1, priceLineVisible: false, lastValueVisible: true,
+      autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }, 1); // fixed 0-100 so 30/70 always show
+    rsiLine.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.06 } }); // default 20% headroom showed '125' on a 0-100 axis
+    [70, 30].forEach(price => rsiLine.createPriceLine({ price, color: '#787b86', lineStyle: 2, lineWidth: 1, axisLabelVisible: true }));
+    const [p0, p1] = chart.panes(); p0.setStretchFactor(3); p1.setStretchFactor(1); // RSI takes a quarter
+  } else if (!on && rsiLine) {
+    chart.removeSeries(rsiLine); rsiLine = null;
+    if (chart.panes().length > 1) chart.removePane(1);
+  }
+  document.getElementById('rsiVal').hidden = !on;
+}
 layout(true);
 
 // Wilder's RSI, same as TradingView's ta.rsi. Returns a sparse array aligned to closes (first n are empty)
@@ -110,7 +119,7 @@ function rsi(closes, n = 14) {
 const rsiData = () => { const v = rsi(rows.map(r => +r[4])); return rows.flatMap((r, i) => v[i] == null ? [] : [{ time: toCandle(r).time, value: v[i] }]); };
 // EMA 20/50/100/200 on the price scale. Seeded with the SMA of the first n closes, like TradingView's ta.ema
 const EMAS = [[20, '#ffeb3b'], [50, '#2196f3'], [100, '#ff9800'], [200, '#ffffff']];
-const emaLines = EMAS.map(([, color]) => chart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
+const emaLines = EMAS.map(([, color]) => chart.addSeries(LC.LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
 function ema(closes, n) {
   const out = [], a = 2 / (n + 1);
   let e;
@@ -126,7 +135,7 @@ const drawEma = live => emaLines.forEach((l, i) => { const d = emaData(EMAS[i][0
 const showRsi = v => $('rsiVal').textContent = v == null ? '' : 'RSI 14  ' + v.toFixed(2);
 // 2 decimals hides DOGE/XRP moves: pick precision from the latest price
 const precision = () => { const p = +rows.at(-1)?.[4] || 1; const n = p < 1 ? 5 : p < 10 ? 4 : 2; return { type: 'price', precision: n, minMove: 10 ** -n }; };
-const draw = () => { const pf = precision(); [series, ...emaLines].forEach(x => x.applyOptions({ priceFormat: pf })); series.setData(rows.map(toCandle)); drawEma(); const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); showOhlc(); marks(); redraw(); };
+const draw = () => { const pf = precision(); [series, ...emaLines].forEach(x => x.applyOptions({ priceFormat: pf })); series.setData(rows.map(toCandle)); drawEma(); if (rsiLine) { const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); } showOhlc(); marks(); redraw(); };
 
 // ---- my trades from Excel/CSV, drawn as buy/sell arrows ----
 let trades = [];
@@ -186,7 +195,7 @@ function marks() {
     out.push({ time: toCandle(rows[i]).time, position: buy ? 'belowBar' : 'aboveBar', color: buy && !t.closed ? '#26a69a' : '#ef5350', // green = still holding, red = bought and already sold / target hit
                shape: buy ? 'arrowUp' : 'arrowDown', text: (t.label || (buy ? 'ซื้อ' : 'ขาย')) + (t.price ? ' ' + t.price.toLocaleString() : '') });
   }
-  series.setMarkers(out.sort((a, b) => a.time - b.time));
+  markersApi.setMarkers(out.sort((a, b) => a.time - b.time));
 }
 
 async function tableFrom(data) {
@@ -255,7 +264,7 @@ async function pullSheet() {
   sheetTimer = setTimeout(pullSheet, 30000);
 }
 // hovered / touched bar's RSI, falling back to the latest
-chart.subscribeCrosshairMove(p => { showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value); showOhlc(p.seriesData?.get(series)); redraw(); });
+chart.subscribeCrosshairMove(p => { if (rsiLine) showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value); showOhlc(p.seriesData?.get(series)); redraw(); });
 // O H L C and change of the hovered bar (latest when not hovering), like TradingView's legend
 function showOhlc(b) {
   b ||= rows.length ? toCandle(rows.at(-1)) : null;
@@ -311,7 +320,7 @@ function connect(my) {
     JSON.parse(e.data).data?.forEach(d => {
       if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
       series.update(toCandle(d));
-      const last = rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
+      const last = rsiLine && rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
       showOhlc(); redraw();
     });
   };
@@ -451,6 +460,12 @@ function diagonalIssues(P) {
   if (len(3) < len(1) && len(3) < len(5)) out.push('คลื่น 3 สั้นที่สุด');
   return out;
 }
+// close of the bar containing chart-time t; the drawn price when t is outside the loaded bars
+function closeAt(t, fallback) {
+  let lo = 0, hi = rows.length - 1, i = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (toCandle(rows[m]).time <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+  return i < 0 || t >= toCandle(rows[i]).time + (BAR_MS[cur?.bar] || 0) / 1000 ? fallback : +rows[i][4];
+}
 const diagonalType = P => Math.abs(P[3] - P[2]) > Math.abs(P[1] - P[0]) ? 'Expanding Diagonal' : 'Contracting Diagonal';
 const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
 
@@ -466,7 +481,7 @@ const barLeft = (openMs, bar, now = Date.now()) => +openMs + BAR_MS[bar] - now;
 function showCountdown() {
   const el = $('cd'), last = rows.at(-1);
   const y = last && series.priceToCoordinate(+last[4]);
-  el.hidden = y == null || !BAR_MS[cur?.bar] || y < 0 || y > chartEl.clientHeight - chart.timeScale().height();
+  el.hidden = y == null || !BAR_MS[cur?.bar] || y < 0 || y > chart.panes()[0].getHeight();
   if (el.hidden) return;
   el.textContent = fmtLeft(barLeft(last[0], cur.bar));
   el.style.background = +last[4] >= +last[1] ? '#26a69a' : '#ef5350'; // same colour as the price label above it
@@ -476,7 +491,8 @@ function showCountdown() {
 }
 setInterval(showCountdown, 1000);
 function paint() {
-  const w = chart.timeScale().width(), h = chartEl.clientHeight - chart.timeScale().height(), dpr = devicePixelRatio || 1;
+  const w = chart.timeScale().width(), h = chart.panes()[0].getHeight(), dpr = devicePixelRatio || 1; // price pane only, RSI pane below
+  $('rsiVal').style.top = (h + 6) + 'px'; // RSI value label sits at the top of the RSI pane
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.width = w + 'px'; cv.style.height = h + 'px';
   }
@@ -486,9 +502,7 @@ function paint() {
   const list = drawings.map((d, i) => ({ ...d, picked: i === sel }));
   if (pending) list.push({ tool: pending.tool, pts: hover ? [...pending.pts, hover] : pending.pts, picked: true });
   let box = null;
-  g.save(); g.beginPath(); g.rect(0, 0, w, rsiLine.options().visible ? h * 0.76 : h); g.clip(); // keep drawings out of the RSI panel
   list.forEach((d, i) => { const ge = geom(d, T, w); if (!ge) return; shape(g, d, ge, w); if (i === sel) box = ge.q; });
-  g.restore();
   placeToolbar(box, w);
   showCountdown();
 }
@@ -502,6 +516,7 @@ function placeToolbar(q, w) {
   tb.style.top = (top - tb.offsetHeight - 16 >= 0 ? top - tb.offsetHeight - 16 : Math.max(...q.map(p => p.y)) + 16) + 'px'; // below if no room above
   $('dColor').value = d.color || '#2962ff'; $('dTextColor').value = d.textColor || '#d1d4dc';
   $('dWidth').value = String(Math.round(d.width || 2)); $('dStyle').value = d.style || 'solid';
+  $('dClose').hidden = !['ew5', 'ewdiag'].includes(d.tool); $('dClose').classList.toggle('on', !!d.byClose);
   $('dLock').textContent = d.locked ? '🔒' : '🔓'; $('dLock').classList.toggle('on', !!d.locked); $('dText').classList.toggle('on', !!d.text);
 }
 
@@ -551,10 +566,11 @@ function shape(g, d, { q, segs }, w) {
     g.setLineDash([]);
   }
   if ((t === 'ew5' || t === 'ewdiag') && q.length === 6) {
-    const P = d.pts.map(p => p.p), bad = t === 'ew5' ? elliottIssues(P) : diagonalIssues(P), x = Math.min(q[5].x + 14, w - 260);
+    const P = d.pts.map(p => d.byClose ? closeAt(p.t, p.p) : p.p), bad = t === 'ew5' ? elliottIssues(P) : diagonalIssues(P), x = Math.min(q[5].x + 14, w - 260);
+    const by = d.byClose ? ' (ราคาปิด)' : '';
     g.textAlign = 'left';
-    if (t === 'ewdiag') { g.fillStyle = ink; g.fillText(diagonalType(P), x, q[5].y - (bad.length ? 9 : 0)); }
-    if (bad.length) { g.fillStyle = '#ef5350'; g.fillText('⚠ ผิดกฎ Elliott: ' + bad.join(', '), x, q[5].y + (t === 'ewdiag' ? 9 : 0)); }
+    const lines = [t === 'ewdiag' && [ink, diagonalType(P) + by], bad.length && ['#ef5350', '⚠ ผิดกฎ Elliott' + by + ': ' + bad.join(', ')], !bad.length && by && [ink, '✓ ผ่านกฎ' + by]].filter(Boolean);
+    lines.forEach(([c, txt], i) => { g.fillStyle = c; g.fillText(txt, x, q[5].y + (i - (lines.length - 1) / 2) * 16); });
   }
   if (d.picked && !d.locked) { g.fillStyle = blue; q.forEach(p => { g.beginPath(); g.arc(p.x, p.y, 4, 0, 7); g.fill(); }); } // handles to drag
 }
@@ -628,6 +644,7 @@ $('dStyle').onchange = e => edit('style', e.target.value === 'solid' ? undefined
 $('dLock').onclick = () => edit('locked', drawings[sel]?.locked ? undefined : true);
 $('dText').onclick = () => { if (sel < 0) return; const v = prompt('ข้อความบนเส้น (เว้นว่างเพื่อลบ)', drawings[sel].text || ''); if (v !== null) edit('text', v.trim()); };
 $('dDel').onclick = () => $('clear').click();
+$('dClose').onclick = () => edit('byClose', drawings[sel]?.byClose ? undefined : true);
 // copy / paste: the paste lands 5 bars to the right so it doesn't hide the original
 let clip = null;
 const copySel = () => { if (sel >= 0) clip = JSON.parse(JSON.stringify(drawings[sel])); return !!clip; };
@@ -676,7 +693,7 @@ $('sheet').onclick = () => {
   link.trim() ? pullSheet() : (clearTimeout(sheetTimer), $('sheetStatus').textContent = '');
 };
 $('emaOn').onchange = e => { emaLines.forEach(l => l.applyOptions({ visible: e.target.checked })); $('emaKey').hidden = !e.target.checked; };
-$('rsiOn').onchange = e => { layout(e.target.checked); redraw(); };
+$('rsiOn').onchange = e => { layout(e.target.checked); draw(); };
 $('log').onchange = e => { chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); redraw(); }; // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
 load();
