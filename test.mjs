@@ -190,5 +190,64 @@ if (xlsxLib) {
   assert.equal(await p.evaluate(() => isMdy(['05/03/2024', '01/02/2024'])), false);
 }
 assert.deepEqual(errors, []);
+assert.equal(await p.evaluate(() => $('sync').hidden), true, 'no Firebase config -> no login button, local-only as before');
 await b.close();
+
+// ---- cloud sync: two separate browsers ("phone" and "computer") against a fake Firebase backend ----
+const FAKE_FB = `window.firebase = window.firebase || (() => {
+  const listeners = {}, authCb = []; let user = null;
+  const snap = v => ({ metadata: { hasPendingWrites: false }, data: () => v ? JSON.parse(v) : undefined });
+  window.__fbPush = (path, v) => (listeners[path] || []).forEach(cb => cb(snap(v)));
+  const auth = () => ({ get currentUser() { return user; }, onAuthStateChanged(cb) { authCb.push(cb); cb(user); },
+    signInWithPopup: async () => { user = { uid: 'u1', email: 'me@example.com', displayName: 'Steve T' }; authCb.forEach(c => c(user)); },
+    signInWithRedirect() {}, getRedirectResult: async () => null, signOut: async () => { user = null; authCb.forEach(c => c(null)); } });
+  auth.GoogleAuthProvider = function () {};
+  const firestore = () => ({ collection: a => ({ doc: b => ({ collection: c => ({ doc: d => { const path = [a, b, c, d].join('/');
+    return { set: data => window.__fbSet(path, JSON.stringify(data)),
+      onSnapshot(cb) { (listeners[path] ||= []).push(cb); window.__fbGet(path).then(v => cb(snap(v))); return () => { listeners[path] = listeners[path].filter(x => x !== cb); }; } }; } }) }) }) });
+  firestore.FieldValue = { serverTimestamp: () => 'ts' };
+  return { initializeApp() {}, auth, firestore };
+})();`;
+const store = {}, pages = [];
+const b2 = await chromium.launch();
+async function device() {
+  const ctx = await b2.newContext();
+  await ctx.addInitScript(() => { window.FIREBASE_CONFIG = { projectId: 'test' }; });
+  if (lib) await ctx.route('**/lightweight-charts*', r => r.fulfill({ body: readFileSync(lib), contentType: 'text/javascript' }));
+  await ctx.route('https://www.gstatic.com/**', r => r.fulfill({ body: FAKE_FB, contentType: 'text/javascript' }));
+  await ctx.route('https://www.okx.com/**', r => r.fulfill({ json: { code: '0', msg: '', data: /history/.test(r.request().url()) ? [] :
+    [['1700003600000', '101', '103', '100', '102', '1', '1', '1', '1'], ['1700000000000', '100', '102', '99', '101', '1', '1', '1', '1']] } }));
+  await ctx.route('https://min-api.cryptocompare.com/**', r => r.fulfill({ json: { Response: 'Success', Data: { Data: [] } } }));
+  await ctx.routeWebSocket(/okx/, () => {});
+  await ctx.exposeBinding('__fbSet', async ({ page }, path, v) => { store[path] = v; for (const o of pages) if (o !== page) await o.evaluate(([a, b]) => window.__fbPush(a, b), [path, v]); });
+  await ctx.exposeBinding('__fbGet', (_, path) => store[path] ?? null);
+  const pg = await ctx.newPage(), errs = [];
+  pg.on('pageerror', e => errs.push(e.message)); pg.on('dialog', d => d.accept());
+  await pg.goto('file://' + new URL('index.html', import.meta.url).pathname);
+  await pg.waitForFunction(() => /แท่ง/.test(document.getElementById('status').textContent) && window.firebase);
+  pages.push(pg); pg.errs = errs;
+  return pg;
+}
+const phone = await device(), computer = await device();
+const line = (t, p) => ({ tool: 'trend', pts: [{ t, p }, { t: t + 3600, p: p + 1 }] });
+assert.equal(await phone.textContent('#sync'), '☁ Login', 'login button shows when configured');
+// the phone drew before ever logging in; first login uploads it
+await phone.evaluate(l => { drawings = [l]; saveDrawings(); }, line(1700000000, 100));
+await phone.click('#sync'); await phone.waitForTimeout(200);
+assert.match(await phone.textContent('#sync'), /☁ Steve/);
+assert.equal(JSON.parse(store['users/u1/drawings/BTC-USD']).items.length, 1, 'first login uploads this device\'s lines');
+// the computer logs in and gets them
+await computer.click('#sync'); await computer.waitForTimeout(200);
+assert.deepEqual(await computer.evaluate(() => drawings), [line(1700000000, 100)], 'computer receives the phone\'s line');
+// a change on the computer reaches the phone (writes are batched 500ms)
+await computer.evaluate(l => { drawings.push(l); saveDrawings(); }, line(1700003600, 102));
+await computer.waitForTimeout(800);
+assert.equal(await phone.evaluate(() => drawings.length), 2, 'phone receives the computer\'s new line');
+assert.equal(await phone.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD')).length), 2, 'and keeps it offline too');
+// logout leaves local lines alone
+await computer.click('#sync'); await computer.waitForTimeout(200);
+assert.equal(await computer.textContent('#sync'), '☁ Login');
+assert.equal(await computer.evaluate(() => drawings.length), 2);
+assert.deepEqual([...phone.errs, ...computer.errs], []);
+await b2.close();
 console.log('ok');

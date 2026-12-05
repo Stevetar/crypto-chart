@@ -47,6 +47,7 @@
   <button id="imp" type="button">นำเข้าเทรด</button>
   <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
   <button id="sheet" type="button">ชีท</button>
+  <button id="sync" type="button" title="Login ด้วย Google เพื่อซิงก์เส้นที่วาดระหว่างมือถือกับคอม" hidden>☁ Login</button>
   <span class="tools">
     <select id="tool" aria-label="เครื่องมือวาด" title="ปุ่มลัด: Alt+T Trend · Alt+R Ray · Alt+H แนวนอน · Alt+C Channel · Alt+F Fib · Alt+E Fib Ext · Alt+W Impulse · Alt+D Diagonal · Ctrl+C/V คัดลอก/วาง · Ctrl+D ทำซ้ำ · Ctrl+Z ย้อน · Delete ลบ · Esc ยกเลิก">
       <option value="">✎ วาด</option>
@@ -390,8 +391,56 @@ const drawKey = () => 'draw:' + cur?.instId;
 function loadDrawings() {
   try { drawings = JSON.parse(localStorage.getItem(drawKey()) || '[]').filter(d => TOOLS[d.tool]); } catch { drawings = []; } // drop tools that no longer exist
   sel = -1; drag = null; setTool('');
+  watchCloud();
 }
-function saveDrawings() { try { localStorage.setItem(drawKey(), JSON.stringify(drawings)); } catch {} redraw(); }
+const saveLocal = () => { try { localStorage.setItem(drawKey(), JSON.stringify(drawings)); } catch {} };
+function saveDrawings() { saveLocal(); pushCloud(); redraw(); }
+
+// ---- cloud sync of drawings (Google login + Firestore), so phone and computer see the same lines ----
+// Firebase web config is public by design; access is limited by the Firestore rules (each user reads/writes only their own data)
+const FIREBASE = window.FIREBASE_CONFIG || null; // ← paste the project's firebaseConfig object here
+const FB = 'https://www.gstatic.com/firebasejs/11.10.0/';
+let fdb = null, uid = null, unwatch = null, pushTimer, remoteWaiting = null;
+const loadScript = src => new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => no(new Error('โหลด ' + src + ' ไม่ได้')); document.head.append(sc); });
+async function initCloud() {
+  if (!FIREBASE) return; // not set up: the page works exactly as before, local only
+  $('sync').hidden = false;
+  try {
+    for (const f of ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js']) await loadScript(FB + f);
+    firebase.initializeApp(FIREBASE);
+    fdb = firebase.firestore();
+    firebase.auth().getRedirectResult().catch(e => $('sheetStatus').textContent = 'Login ไม่สำเร็จ: ' + e.message);
+    firebase.auth().onAuthStateChanged(u => {
+      uid = u?.uid || null;
+      $('sync').textContent = u ? '☁ ' + (u.displayName || u.email || 'ซิงก์แล้ว').split(' ')[0] : '☁ Login';
+      $('sync').title = u ? `ซิงก์อยู่กับ ${u.email} (แตะเพื่อออกจากระบบ)` : 'Login ด้วย Google เพื่อซิงก์เส้นที่วาดระหว่างมือถือกับคอม';
+      watchCloud();
+    });
+  } catch (e) { $('sync').textContent = '☁ ใช้ไม่ได้'; $('sync').title = e.message; }
+}
+const cloudDoc = () => fdb.collection('users').doc(uid).collection('drawings').doc(cur.instId);
+// Listen to this coin's drawings. Remote wins, except the very first sync: if the cloud has nothing yet, this device uploads its own
+function watchCloud() {
+  unwatch?.(); unwatch = null; remoteWaiting = null;
+  if (!fdb || !uid || !cur) return;
+  const inst = cur.instId;
+  unwatch = cloudDoc().onSnapshot(snap => {
+    if (snap.metadata.hasPendingWrites || inst !== cur.instId) return; // our own write echoing back / coin already switched
+    const items = snap.data()?.items;
+    if (!items) { if (drawings.length) pushCloud(true); return; }
+    if (drag || pending) { remoteWaiting = items; return; } // don't yank lines out from under a finger; applied on drop
+    applyRemote(items);
+  }, e => $('sheetStatus').textContent = 'ซิงก์ไม่ได้: ' + e.message);
+}
+function applyRemote(items) { remoteWaiting = null; drawings = items.filter(d => TOOLS[d.tool]); sel = -1; saveLocal(); redraw(); }
+// colour pickers fire on every move, so writes are batched; first-time upload goes at once
+function pushCloud(now) {
+  if (!fdb || !uid || !cur) return;
+  clearTimeout(pushTimer);
+  const ref = cloudDoc(), items = JSON.parse(JSON.stringify(drawings)); // strips undefined, which Firestore rejects
+  pushTimer = setTimeout(() => ref.set({ items, updated: firebase.firestore.FieldValue.serverTimestamp() })
+    .catch(e => $('sheetStatus').textContent = 'บันทึกขึ้นคลาวด์ไม่ได้: ' + e.message), now ? 0 : 500);
+}
 function setTool(t) { $('tool').value = t; pending = t ? { tool: t, pts: [] } : null; hover = null; cv.classList.toggle('on', !!t); if (t) { sel = -1; $('dtb').hidden = true; } redraw(); } // hide now, not next frame, so a quick first tap can't land on it
 
 // time <-> x via the (fractional) bar index, so a point works on any timeframe and beyond the last bar
@@ -632,7 +681,7 @@ addEventListener('pointermove', e => {
   });
   redraw();
 });
-const drop = e => { if (drag && e.pointerId === drag.id) { if (drag.moved) saveDrawings(); drag = null; } };
+const drop = e => { if (drag && e.pointerId === drag.id) { if (drag.moved) saveDrawings(); drag = null; if (remoteWaiting) applyRemote(remoteWaiting); } };
 addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
 
 $('tool').onchange = e => { setTool(e.target.value); e.target.blur(); }; // focus left on the dropdown would swallow Esc
@@ -696,8 +745,17 @@ $('emaOn').onchange = e => { emaLines.forEach(l => l.applyOptions({ visible: e.t
 $('rsiOn').onchange = e => { layout(e.target.checked); draw(); };
 $('log').onchange = e => { chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); redraw(); }; // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
+$('sync').onclick = async () => {
+  if (!fdb) return;
+  const auth = firebase.auth();
+  if (auth.currentUser) { if (confirm(`ออกจากระบบ ${auth.currentUser.email}? (เส้นในเครื่องนี้ยังอยู่)`)) auth.signOut(); return; }
+  const provider = new firebase.auth.GoogleAuthProvider();
+  try { await auth.signInWithPopup(provider); }
+  catch (e) { if (/popup/.test(e.code)) auth.signInWithRedirect(provider); else $('sheetStatus').textContent = 'Login ไม่สำเร็จ: ' + e.message; } // popup blocked on some phones -> full-page redirect
+};
 load();
 pullSheet();
+initCloud();
 </script>
 </body>
 </html>
