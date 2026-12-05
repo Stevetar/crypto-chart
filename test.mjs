@@ -194,6 +194,31 @@ assert.deepEqual(errors, []);
 assert.equal(await p.evaluate(() => $('sync').hidden), true, 'no Firebase config -> no login button, local-only as before');
 await b.close();
 
+// ---- OKX blocked (e.g. Thai mobile data): falls back to Binance market-data hosts ----
+{
+  const b3 = await chromium.launch(), pg = await b3.newPage(), errs = [];
+  pg.on('pageerror', e => errs.push(e.message));
+  await pg.addInitScript(() => { window.FIREBASE_CONFIG = null; });
+  if (lib) await pg.route('**/lightweight-charts*', r => r.fulfill({ body: readFileSync(lib), contentType: 'text/javascript' }));
+  await pg.route('https://www.okx.com/**', r => r.abort('connectionrefused'));
+  let bnUrls = [];
+  await pg.route('https://data-api.binance.vision/**', r => { const u = new URL(r.request().url()); bnUrls.push(u.search);
+    r.fulfill({ json: u.searchParams.get('endTime') ? [] : [[1700000000000, '100', '102', '99', '101', '5', 1700003599999], [1700003600000, '101', '103', '100', '102', '5', 1700007199999]] }); });
+  let wsUrl = '';
+  await pg.routeWebSocket(/binance\.vision/, ws => { wsUrl = ws.url(); setTimeout(() => ws.send(JSON.stringify({ e: 'kline', k: { t: 1700003600000, o: '101', h: '106', l: '100', c: '105' } })), 100); });
+  await pg.routeWebSocket(/okx/, ws => ws.close());
+  await pg.goto('file://' + new URL('index.html', import.meta.url).pathname);
+  await pg.waitForFunction(() => /Binance/.test(document.getElementById('status').textContent));
+  await pg.waitForTimeout(400);
+  assert.match(await pg.textContent('#status'), /BTC-USD \(Binance BTCUSDT\) · \d+ แท่ง/);
+  assert.match(bnUrls[0], /symbol=BTCUSDT&interval=1h/, 'maps BTC-USD 1H -> BTCUSDT 1h');
+  assert.equal(wsUrl, 'wss://data-stream.binance.vision/ws/btcusdt@kline_1h');
+  assert.equal(await pg.evaluate(() => +rows.at(-1)[4]), 105, 'live Binance kline updates the last bar');
+  assert.ok(bnUrls.some(u => /endTime=1699999999999/.test(u)), 'older history pages with endTime');
+  assert.deepEqual(errs, []);
+  await b3.close();
+}
+
 // ---- cloud sync: two separate browsers ("phone" and "computer") against a fake Firebase backend ----
 const FAKE_FB = `window.firebase = window.firebase || (() => {
   const listeners = {}, authCb = []; let user = null;

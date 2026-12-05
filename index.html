@@ -73,7 +73,7 @@
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
 </div><div id="legend"><div id="ohlc"></div><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="cd" hidden></div></div>
-<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX, CryptoCompare (index ก่อนปี 2020)</footer>
+<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX (สำรอง: Binance), CryptoCompare (ข้อมูลเก่า)</footer>
 
 <script>
 // ponytail: lightweight-charts shows UTC only, so shift times to the browser's zone
@@ -283,13 +283,29 @@ const isIndex = () => /-USD$/.test(cur.instId);
 const q = extra => ({ instId: cur.instId, bar: cur.bar, ...extra });
 
 async function api(path, q) {
-  const r = await fetch(`https://www.okx.com/api/v5/market/${path}?${new URLSearchParams(q)}`);
+  const r = await fetch(`https://www.okx.com/api/v5/market/${path}?${new URLSearchParams(q)}`, { signal: AbortSignal.timeout(8000) }); // a blocked host can hang
   const j = await r.json();
   if (j.code !== '0') throw new Error(j.msg);
   return j.data;
 }
 
-const show = () => $('status').textContent = `${cur.instId} · ${rows.length} แท่ง` + (done ? ' (ครบทั้งหมด)' : '');
+// ---- data source: OKX index first; Binance spot (XXXUSDT) when OKX can't be reached, e.g. Thai mobile networks block OKX ----
+// data-api.binance.vision / data-stream.binance.vision are Binance's public market-data-only hosts
+let src = 'okx';
+const BN = { '1m': '1m', '5m': '5m', '15m': '15m', '1H': '1h', '4H': '4h', '1Dutc': '1d', '1Wutc': '1w' };
+const bnSym = () => cur.instId.split('-')[0] + 'USDT';
+async function bn(params) {
+  const r = await fetch('https://data-api.binance.vision/api/v3/klines?' + new URLSearchParams({ symbol: bnSym(), interval: BN[cur.bar], ...params }));
+  const j = await r.json();
+  if (!Array.isArray(j)) throw new Error(j.msg || 'Binance');
+  return j.map(k => [String(k[0]), k[1], k[2], k[3], k[4]]); // oldest first, same row shape as OKX
+}
+// both return oldest-first rows
+const latest = async limit => src === 'okx' ? (await api(isIndex() ? 'index-candles' : 'candles', q({ limit: Math.min(limit, isIndex() ? 100 : 300) }))).reverse() : bn({ limit });
+const older = async before => src === 'okx' ? (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: before, limit: 100 }))).reverse() : bn({ endTime: before - 1, limit: 1000 });
+const unreachable = e => e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError'; // network-level failure, not an API error
+
+const show = () => $('status').textContent = `${cur.instId}${src === 'binance' ? ' (Binance ' + bnSym() + ')' : ''} · ${rows.length} แท่ง` + (done ? ' (ครบทั้งหมด)' : '');
 
 async function load() {
   const my = ++gen;
@@ -297,14 +313,15 @@ async function load() {
   ws?.close(); ws = null; clearInterval(ping);
   $('status').textContent = 'กำลังโหลด…';
   try {
-    const d = await api(isIndex() ? 'index-candles' : 'candles', q({ limit: isIndex() ? 100 : 300 }));
+    const d = await latest(300);
     if (my !== gen) return;
-    rows = d.reverse(); done = !rows.length;
+    rows = d; done = !rows.length;
     draw();
     chart.timeScale().resetTimeScale(); // new coin/timeframe opens at the latest bars, not the old zoom
     loadDrawings();
     show();
   } catch (e) {
+    if (src === 'okx' && unreachable(e)) { src = 'binance'; return load(); } // OKX blocked on this network: switch for the rest of the visit
     $('status').textContent = 'โหลดไม่ได้: ' + e.message;
     return;
   }
@@ -314,24 +331,24 @@ async function load() {
 // Live candles. A dropped socket reconnects and back-fills the gap, keeping the history already loaded
 function connect(my) {
   // ponytail: one socket per chart; share one socket across symbols if a watchlist lands
-  const sock = ws = new WebSocket('wss://ws.okx.com:8443/ws/v5/business');
-  sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: (isIndex() ? 'index-candle' : 'candle') + cur.bar, instId: cur.instId }] }));
-  sock.onmessage = e => {
-    if (e.data === 'pong') return;
-    JSON.parse(e.data).data?.forEach(d => {
-      if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
-      series.update(toCandle(d));
-      const last = rsiLine && rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
-      showOhlc(); redraw();
-    });
+  const onRow = d => {
+    if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
+    series.update(toCandle(d));
+    const last = rsiLine && rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
+    showOhlc(); redraw();
   };
+  const sock = ws = new WebSocket(src === 'okx' ? 'wss://ws.okx.com:8443/ws/v5/business' : `wss://data-stream.binance.vision/ws/${bnSym().toLowerCase()}@kline_${BN[cur.bar]}`);
+  if (src === 'okx') {
+    sock.onopen = () => sock.send(JSON.stringify({ op: 'subscribe', args: [{ channel: (isIndex() ? 'index-candle' : 'candle') + cur.bar, instId: cur.instId }] }));
+    sock.onmessage = e => { if (e.data !== 'pong') JSON.parse(e.data).data?.forEach(onRow); };
+  } else sock.onmessage = e => { const k = JSON.parse(e.data).k; if (k) onRow([String(k.t), k.o, k.h, k.l, k.c]); };
   sock.onclose = () => {
     if (sock !== ws || my !== gen) return; // replaced on purpose
     clearInterval(ping);
     setTimeout(async () => {
       if (my !== gen) return;
       try { // bars missed while offline
-        const d = (await api(isIndex() ? 'index-candles' : 'candles', q({ limit: 100 }))).reverse();
+        const d = await latest(100);
         if (my !== gen) return;
         const last = +rows.at(-1)?.[0] || 0;
         for (const b of d) { if (+b[0] === last) rows[rows.length - 1] = b; else if (+b[0] > last) rows.push(b); }
@@ -340,7 +357,7 @@ function connect(my) {
       if (my === gen) connect(my);
     }, 3000);
   };
-  ping = setInterval(() => sock.readyState === 1 && sock.send('ping'), 25000); // OKX drops idle sockets at 30s
+  if (src === 'okx') ping = setInterval(() => sock.readyState === 1 && sock.send('ping'), 25000); // OKX drops idle sockets at 30s (Binance pings itself)
 }
 
 // ponytail: history-candles gives 100 per call; prepend and re-setData, fine up to tens of thousands of bars
@@ -348,7 +365,7 @@ async function loadOlder() {
   if (busy || done || !rows.length) return;
   busy = true; const my = gen;
   try {
-    let d = (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: rows[0][0], limit: 100 }))).reverse();
+    let d = await older(+rows[0][0]);
     let last = false;
     if (!d.length && isIndex() && cur.bar === '1Dutc') { d = await olderDaily(); last = true; } // OKX index ends ~2020
     if (my !== gen) return;
