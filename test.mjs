@@ -8,6 +8,7 @@ import assert from 'assert';
 const [lib, xlsxLib] = process.argv.slice(2);
 const b = await chromium.launch();
 const p = await b.newPage();
+await p.addInitScript(() => { window.FIREBASE_CONFIG = null; }); // main checks run local-only; the sync test below fakes Firebase
 const errors = [];
 p.on('pageerror', e => errors.push(e.message));
 if (lib) await p.route('**/lightweight-charts*', r => r.fulfill({ body: readFileSync(lib), contentType: 'text/javascript' }));

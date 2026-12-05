@@ -398,7 +398,14 @@ function saveDrawings() { saveLocal(); pushCloud(); redraw(); }
 
 // ---- cloud sync of drawings (Google login + Firestore), so phone and computer see the same lines ----
 // Firebase web config is public by design; access is limited by the Firestore rules (each user reads/writes only their own data)
-const FIREBASE = window.FIREBASE_CONFIG || null; // ← paste the project's firebaseConfig object here
+const FIREBASE = window.FIREBASE_CONFIG !== undefined ? window.FIREBASE_CONFIG : { // tests set window.FIREBASE_CONFIG (null = off)
+  apiKey: 'AIzaSyB3GC8HqLYEafKxaVsUl_oy_Q4Kpx0dHXw',
+  authDomain: 'crypto-chart-4607a.firebaseapp.com',
+  projectId: 'crypto-chart-4607a',
+  storageBucket: 'crypto-chart-4607a.firebasestorage.app',
+  messagingSenderId: '372766898967',
+  appId: '1:372766898967:web:5dc50b5bfebb5586f15552',
+};
 const FB = 'https://www.gstatic.com/firebasejs/11.10.0/';
 let fdb = null, uid = null, unwatch = null, pushTimer, remoteWaiting = null;
 const loadScript = src => new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => no(new Error('โหลด ' + src + ' ไม่ได้')); document.head.append(sc); });
