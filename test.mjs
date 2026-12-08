@@ -28,12 +28,10 @@ await p.routeWebSocket('wss://ws.okx.com:8443/ws/v5/business', ws => ws.onMessag
   ws.send(JSON.stringify({ arg: {}, data: [['1700003600000', '101', '105', '100', '104', '1', '1', '1', '0']] }));
 }));
 
-// once OKX's index history runs out on 1D, older daily bars come from CryptoCompare
-await p.route('https://min-api.cryptocompare.com/**', r => r.fulfill({ json: { Response: 'Success', Data: { Data: [
-  { time: 1279324800, open: 0, high: 0, low: 0, close: 0 },               // pre-trading zero rows are dropped
-  { time: 1279411200, open: 0.05, high: 0.09, low: 0.04, close: 0.08 },
-  { time: 1700000000, open: 1, high: 1, low: 1, close: 1 },               // overlaps OKX data, dropped
-] } } }));
+// once OKX's index history runs out, older bars continue from Binance (oldest first, numbers for times)
+let bnCalls = 0;
+await p.route('https://data-api.binance.vision/**', r => { bnCalls++; const end = +new URL(r.request().url()).searchParams.get('endTime');
+  r.fulfill({ json: end === 1699992800000 - 1 ? [[1279411200000, '0.05', '0.09', '0.04', '0.08'], [1500000000000, '1', '1', '1', '1']] : [] }); });
 
 if (xlsxLib) await p.route('**/xlsx.full.min.js', r => r.fulfill({ body: readFileSync(xlsxLib), contentType: 'text/javascript' }));
 const seen = [];
@@ -52,13 +50,14 @@ assert.equal(data[3].close, 104, 'live update applied');
 
 assert.ok(seen.includes('/api/v5/market/index-candles'), 'index endpoint used: ' + seen);
 
-// "All" switches to daily, pages OKX index history until empty, then prepends CryptoCompare
+// "All" switches to daily, pages OKX index history until empty, then continues on Binance
 await p.click('#all');
 await p.waitForFunction(() => document.getElementById('status').textContent.includes('ครบทั้งหมด'));
 assert.equal(await p.inputValue('#bar'), '1Dutc');
 assert.ok(historyCalls >= 2, 'kept paging until empty');
 const idx = await p.evaluate(() => series.data());
-assert.deepEqual(idx.slice(0, 4).map(d => d.close), [0.08, 98, 99, 101], '2010 bar first, then OKX history');
+assert.deepEqual(idx.slice(0, 5).map(d => d.close), [0.08, 1, 98, 99, 101], 'Binance bars first, then OKX history');
+assert.ok(bnCalls >= 2, 'kept paging Binance until empty');
 assert.ok(idx.every((d, i) => !i || idx[i - 1].time < d.time), 'still strictly ordered');
 
 // RSI: Wilder's smoothing, checked against hand-computed values
@@ -243,7 +242,7 @@ async function device() {
   await ctx.route('https://www.gstatic.com/**', r => r.fulfill({ body: FAKE_FB, contentType: 'text/javascript' }));
   await ctx.route('https://www.okx.com/**', r => r.fulfill({ json: { code: '0', msg: '', data: /history/.test(r.request().url()) ? [] :
     [['1700003600000', '101', '103', '100', '102', '1', '1', '1', '1'], ['1700000000000', '100', '102', '99', '101', '1', '1', '1', '1']] } }));
-  await ctx.route('https://min-api.cryptocompare.com/**', r => r.fulfill({ json: { Response: 'Success', Data: { Data: [] } } }));
+  await ctx.route('https://data-api.binance.vision/**', r => r.fulfill({ json: [] }));
   await ctx.routeWebSocket(/okx/, () => {});
   await ctx.exposeBinding('__fbSet', async ({ page }, path, v) => { store[path] = v; for (const o of pages) if (o !== page) await o.evaluate(([a, b]) => window.__fbPush(a, b), [path, v]); });
   await ctx.exposeBinding('__fbGet', (_, path) => store[path] ?? null);

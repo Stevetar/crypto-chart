@@ -73,7 +73,7 @@
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
 </div><div id="legend"><div id="ohlc"></div><div id="emaKey"><span style="color:#ffeb3b">EMA 20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="cd" hidden></div></div>
-<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX (สำรอง: Binance), CryptoCompare (ข้อมูลเก่า)</footer>
+<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance)</footer>
 
 <script>
 // ponytail: lightweight-charts shows UTC only, so shift times to the browser's zone
@@ -302,7 +302,8 @@ async function bn(params) {
 }
 // both return oldest-first rows
 const latest = async limit => src === 'okx' ? (await api(isIndex() ? 'index-candles' : 'candles', q({ limit: Math.min(limit, isIndex() ? 100 : 300) }))).reverse() : bn({ limit });
-const older = async before => src === 'okx' ? (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: before, limit: 100 }))).reverse() : bn({ endTime: before - 1, limit: 1000 });
+let histBn = false; // OKX index history ends ~2020; older bars then come from Binance (2017+). CryptoCompare now needs an API key
+const older = async before => src === 'okx' && !histBn ? (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: before, limit: 100 }))).reverse() : bn({ endTime: before - 1, limit: 1000 });
 const unreachable = e => e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError'; // network-level failure, not an API error
 
 const show = () => $('status').textContent = `${cur.instId}${src === 'binance' ? ' (Binance ' + bnSym() + ')' : ''} · ${rows.length} แท่ง` + (done ? ' (ครบทั้งหมด)' : '');
@@ -315,7 +316,7 @@ async function load() {
   try {
     const d = await latest(300);
     if (my !== gen) return;
-    rows = d; done = !rows.length;
+    rows = d; done = !rows.length; histBn = false;
     draw();
     chart.timeScale().resetTimeScale(); // new coin/timeframe opens at the latest bars, not the old zoom
     loadDrawings();
@@ -366,26 +367,17 @@ async function loadOlder() {
   busy = true; const my = gen;
   try {
     let d = await older(+rows[0][0]);
-    let last = false;
-    if (!d.length && isIndex() && cur.bar === '1Dutc') { d = await olderDaily(); last = true; } // OKX index ends ~2020
+    if (!d.length && src === 'okx' && !histBn) { histBn = true; d = await older(+rows[0][0]); } // continue further back on Binance
     if (my !== gen) return;
     if (!d.length) { done = true; return show(); }
     const range = chart.timeScale().getVisibleLogicalRange();
-    rows = d.concat(rows); done = last;
+    rows = d.concat(rows);
     draw();
     if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + d.length, to: range.to + d.length }); // keep the view still
     show();
   } catch (e) {
     done = true; $('status').textContent = 'โหลดย้อนหลังไม่ได้: ' + e.message;
   } finally { busy = false; }
-}
-
-// ponytail: pre-2020 daily bars from CryptoCompare in one call (back to 2010 for BTC). Daily only; 1W/intraday stop at OKX's start
-async function olderDaily() {
-  const r = await fetch(`https://min-api.cryptocompare.com/data/v2/histoday?${new URLSearchParams({ fsym: cur.instId.split('-')[0], tsym: 'USD', allData: true })}`);
-  const j = await r.json();
-  if (j.Response !== 'Success') throw new Error(j.Message);
-  return j.Data.Data.filter(b => b.close > 0 && b.time * 1000 < rows[0][0]).map(b => [b.time * 1000, b.open, b.high, b.low, b.close]);
 }
 
 // scrolling near the left edge pulls older candles, like TradingView
