@@ -20,7 +20,9 @@
   #dtb input[type=color] { width: 30px; padding: 2px; }
   #dtb .on { background: #2962ff; }
   #draw.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
-  .tools { display: flex; gap: 4px; align-items: center; }
+  .tools { display: flex; gap: 4px; align-items: center; min-width: 0; }
+  .tools button { white-space: nowrap; }
+  #tool { min-width: 0; flex: 1 1 auto; }
   #status, #sheetStatus { font-size: 12px; }
   @media (min-width: 900px) { #status { margin-left: auto; } header { flex-wrap: nowrap; } }
   #cd { position: absolute; z-index: 3; pointer-events: none; font: 11px/16px system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #fff; text-align: center; border-radius: 0 0 2px 2px; }
@@ -57,6 +59,7 @@
     </select>
     <button id="undo" type="button" title="ย้อนเส้นล่าสุด (Ctrl+Z)" aria-label="ย้อนเส้นล่าสุด">↶</button>
     <button id="clear" type="button" title="ลบเส้นที่เลือก (Delete) หรือทั้งหมด">ลบเส้น</button>
+    <button id="impDraw" type="button" title="วางชุดเส้น (JSON) ลงกราฟเหรียญนี้">นำเข้าเส้น</button>
   </span>
   <span id="sheetStatus"></span>
   <span id="status"></span>
@@ -734,6 +737,17 @@ function paste() {
 }
 $('dCopy').onclick = () => { if (copySel()) paste(); };
 $('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw(); } else if (drawings.length) { drawings.pop(); sel = -1; saveDrawings(); } };
+// paste a set of drawings as JSON: [{ tool, pts: [{ t: '2026-12-05' (UTC date) or chart time, p }], color, text, ... }]
+$('impDraw').onclick = () => {
+  const s = prompt('วาง JSON ของเส้น (เพิ่มเข้ากราฟ ' + cur.instId + ')');
+  if (!s?.trim()) return;
+  try {
+    const add = [].concat(JSON.parse(s)).filter(d => d.pts?.length === TOOLS[d.tool])
+      .map(d => ({ ...d, pts: d.pts.map(q => ({ t: typeof q.t === 'string' ? Date.parse(q.t) / 1000 + TZ : +q.t, p: +q.p })) }));
+    if (!add.length || add.some(d => d.pts.some(q => !isFinite(q.t) || !isFinite(q.p)))) throw Error('ไม่พบเส้นที่ใช้ได้');
+    drawings.push(...add); sel = -1; saveDrawings();
+  } catch (e) { alert('นำเข้าเส้นไม่ได้: ' + e.message); }
+};
 $('clear').onclick = () => {
   if (sel >= 0) { drawings.splice(sel, 1); sel = -1; saveDrawings(); } // the selected one only
   else if (drawings.length && confirm(`ลบเส้นทั้งหมด ${drawings.length} เส้นของ ${cur.instId}?`)) { drawings = []; saveDrawings(); }

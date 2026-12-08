@@ -288,6 +288,17 @@ async function run(name, opts) {
   await p.screenshot({ path: `${out}/${name}-7-toggles.png` });
   await p.uncheck('#log'); await p.check('#rsiOn'); await p.check('#emaOn');
 
+  // import drawings pasted as JSON (dates are UTC days)
+  const nImp = await p.evaluate(() => drawings.length);
+  p.removeAllListeners('dialog');
+  p.once('dialog', d => d.accept(JSON.stringify([{ tool: 'trend', pts: [{ t: '2026-01-01', p: 50000 }, { t: '2026-02-01', p: 60000 }], color: '#ff9800' }, { tool: 'fib', pts: [{ t: 1 }] }])));
+  await p.click('#impDraw'); await sleep(200);
+  const im = await p.evaluate(() => drawings.at(-1));
+  check(await p.evaluate(() => drawings.length) === nImp + 1 && im.pts[0].t === Date.UTC(2026, 0, 1) / 1000 - new Date(Date.UTC(2026, 0, 1)).getTimezoneOffset() * 60 && im.pts[1].p === 60000 && im.color === '#ff9800', 'นำเข้าเส้น adds valid drawings, skips broken ones');
+  let msg = ''; const bad = d => d.type() === 'prompt' ? d.accept('{oops') : (msg = d.message(), p.off('dialog', bad), d.accept()); p.on('dialog', bad);
+  await p.click('#impDraw'); await sleep(200);
+  check(/นำเข้าเส้นไม่ได้/.test(msg) && await p.evaluate(() => drawings.length) === nImp + 1, 'bad JSON shows an error and adds nothing');
+  p.on('dialog', d => d.type() === 'prompt' ? d.accept('แนวรับ') : d.accept());
   // clear all (confirm auto-accepted)
   await p.click('#clear'); await sleep(100);
   check(await p.evaluate(() => drawings.length) === 0, 'ลบเส้น clears after confirm');

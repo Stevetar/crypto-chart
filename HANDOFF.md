@@ -11,7 +11,7 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 |---|---|
 | `index.html` | Everything: HTML, CSS, JS (~780 lines). No build step. |
 | `test.mjs` | Unit and integration checks in Playwright. Mocks every network call. |
-| `walkthrough.cjs` | Clicks through every feature at desktop and phone size and saves screenshots (~80 checks). |
+| `walkthrough.cjs` | Clicks through every feature at desktop and phone size and saves screenshots (~85 checks; "4H countdown shows hours" fails in the last hour of a 4H bar, a timing flake). |
 | `firestore.rules` | Rules deployed in the Firebase console (each user reads and writes only `users/{uid}/…`). |
 | `trades-example.csv` | Example layout for trade import. |
 
@@ -31,6 +31,8 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - **Tools:** Trend, Ray, Horizontal, Parallel channel, Fib Retracement (the owner's 14 levels 0…200%), Fib Extension (trend-based, A-B-C)
 - **Elliott:** Impulse 12345 (warns on broken hard rules), Diagonal 12345 (allows 4 overlapping 1, labels Expanding/Contracting), ABC, ABCDE, WXY, WXYXZ
 - **Editing:** select, drag a handle or the whole line, floating toolbar (colour, text, width, style, lock, duplicate, delete, "ปิด" = check Elliott rules on bar closes)
+- **นำเข้าเส้น:** paste a JSON array of drawings (`{tool, pts:[{t:'YYYY-MM-DD' (UTC day) or chart time, p}], color, text…}`); valid ones are added to the current coin and synced.
+- **Touch:** only the selected drawing drags; other lines are picked by a still tap, so pinch/pan starting on a line moves the chart. Hit-testing picks the nearest line (so a line inside a Fib can be tapped).
 - **Shortcuts:** Ctrl+C/V/D/Z, Delete, Esc, Alt+T/R/H/C/F/E/W/D (by `e.code`, so a Thai keyboard layout works)
 
 **Trades and sync**
@@ -65,4 +67,5 @@ node walkthrough.cjs $PWD/index.html $PWD/package/dist/lightweight-charts.standa
 - **Wave 4:** an A-B-C (80,600 / 97,924 / 40,833) with C = 1.25×A. The low retraced 77.1% of wave 3, so 39–41k is a confluence zone.
 - **Wave 5 targets** (Fib extension 15,476 / 126,200 / 40,833): 151.6k / 177.7k / 220k.
 - **Bear alternative:** −77% to −84% from the top gives 29k–20k.
+- **Update 2026-12-08 (OKX index):** wave 4 low is 40,802.6 (2026-12-05). C counts as a contracting ending diagonal: 97,936 / 60,183 / 87,390 / 55,114 / 64,515 / 40,802. The bounce to 48,737 may be a 5-wave impulse in its 4th wave. The 49.1–49.9k zone decides it; 64,515 confirms.
 - **Weekly-close pivots:** above 52–53k leans up; below 40,833 leans down; below 15,476 the count is invalid.
