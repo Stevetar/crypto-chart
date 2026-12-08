@@ -1,0 +1,283 @@
+// Clicks through every feature at desktop (1440x900) and phone (Pixel 7) size with mocked OKX/Binance/WebSocket data.
+// Usage: node walkthrough.cjs <abs path to index.html> <lightweight-charts.standalone.production.js> <screenshot dir>
+const { chromium, devices } = require('playwright');
+const fs = require('fs');
+const [page_, lib, out] = process.argv.slice(2);
+const NOW = Date.now(); // real clock, so the last bar is still open
+const STEP = { '1m': 6e4, '5m': 3e5, '15m': 9e5, '1H': 36e5, '4H': 144e5, '1Dutc': 864e5, '1Wutc': 6048e5 };
+const BASE = { BTC: 90000, ETH: 3000, SOL: 140, XRP: 2.2, DOGE: 0.17 };
+const START = Date.UTC(2020, 0, 1); // OKX index history start
+function bar(sym, step, t) {
+  const k = t / 864e5, p = BASE[sym] * (1 + 0.25 * Math.sin(k / 90) + 0.08 * Math.sin(k / 7) + 0.02 * Math.sin(t / step));
+  const o = p, c = p * (1 + 0.01 * Math.sin(t / step * 1.7)), h = Math.max(o, c) * 1.005, l = Math.min(o, c) * 0.995;
+  return [String(t), o.toFixed(6), h.toFixed(6), l.toFixed(6), c.toFixed(6), '1'];
+}
+function candles(u) {
+  const sym = u.searchParams.get('instId').split('-')[0], b = u.searchParams.get('bar'), step = STEP[b], lim = +u.searchParams.get('limit') || 100;
+  let end = Math.floor(NOW / step) * step;
+  if (u.searchParams.get('after')) end = +u.searchParams.get('after') - step;
+  const out = [];
+  for (let t = end; out.length < lim && t >= START; t -= step) out.push(bar(sym, step, t)); // newest first
+  return out;
+}
+const stats = { okx: 0, cc: 0, ws: 0 };
+let wsRef = null;
+async function setup(ctx) {
+  await ctx.route('**/lightweight-charts*', r => r.fulfill({ body: fs.readFileSync(lib), contentType: 'text/javascript' }));
+  await ctx.route('https://www.okx.com/**', r => { stats.okx++; r.fulfill({ json: { code: '0', msg: '', data: candles(new URL(r.request().url())) } }); });
+  await ctx.route('https://data-api.binance.vision/**', r => { // older history before OKX's 2020 start, oldest first
+    stats.cc++;
+    const u = new URL(r.request().url()), step = { '1d': 864e5, '1w': 6048e5 }[u.searchParams.get('interval')] || 864e5;
+    const end = +u.searchParams.get('endTime'), out = [];
+    for (let t = Math.floor(end / step) * step; out.length < 1000 && t >= Date.UTC(2017, 7, 14); t -= step) { const b = bar('BTC', step, t); out.unshift([t, b[1], b[2], b[3], b[4]]); }
+    r.fulfill({ json: out });
+  });
+  await ctx.routeWebSocket(/okx\.com/, ws => {
+    stats.ws++; wsRef = ws; let timer, sub;
+    ws.onMessage(m => {
+      if (m === 'ping') return ws.send('pong');
+      sub = JSON.parse(m).args[0];
+      const step = STEP[sub.channel.replace(/^(index-)?candle/, '')], sym = sub.instId.split('-')[0];
+      timer = setInterval(() => { const t = Math.floor(NOW / step) * step; const b = bar(sym, step, t); b[4] = (+b[4] * (1 + (Math.random() - .5) * .002)).toFixed(6); try { ws.send(JSON.stringify({ arg: sub, data: [b] })); } catch {} }, 300);
+    });
+    ws.onClose(() => clearInterval(timer));
+  });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const log = (...a) => console.log(...a);
+const problems = [];
+const check = (ok, msg) => { log((ok ? '  ok   ' : '  FAIL ') + msg); if (!ok) problems.push(msg); };
+
+async function run(name, opts) {
+  log(`\n== ${name} ==`);
+  const b = await chromium.launch(), ctx = await b.newContext(opts);
+  await ctx.addInitScript(() => { window.FIREBASE_CONFIG = null; });
+  await setup(ctx);
+  const p = await ctx.newPage(), errors = [];
+  p.on('pageerror', e => errors.push(e.message));
+  p.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  p.on('dialog', d => d.type() === 'prompt' ? d.accept('แนวรับ') : d.accept());
+  await p.goto('file://' + page_);
+  await p.waitForFunction(() => /แท่ง/.test(document.getElementById('status').textContent));
+  await sleep(1500);
+  const st = () => p.textContent('#status');
+  log('  status:', await st());
+  const box = await p.locator('#chart').boundingBox();
+  const W = await p.evaluate(() => chart.timeScale().width()), H = await p.evaluate(() => document.getElementById('chart').clientHeight - chart.timeScale().height());
+  const at = (fx, fy) => ({ x: box.x + W * fx, y: box.y + H * fy * 0.7 }); // stay in the price area (RSI is the bottom 25%)
+  const free = async () => { const q = await p.evaluate(([W, H, touch]) => {
+      for (let fy = 0.1; fy < 0.7; fy += 0.04) for (let fx = 0.15; fx < 0.9; fx += 0.04) { const x = W * fx, y = H * fy; if (!hitTest(x, y, touch) && !hitTest(x - 120, y, touch)) return { x, y }; }
+      return null; }, [W, H, !!opts.hasTouch]); return q && { x: box.x + q.x, y: box.y + q.y }; };
+  const tap = async (fx, fy) => { const q = at(fx, fy); opts.hasTouch ? await p.touchscreen.tap(q.x, q.y) : await p.mouse.click(q.x, q.y); await sleep(120); };
+
+  // header fits, no horizontal scroll
+  const hs = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  check(hs <= 0, `no horizontal page scroll (overflow ${hs}px)`);
+  check((await p.textContent('#ohlc')).startsWith('O '), 'OHLC legend shows latest bar');
+  await sleep(1100);
+  const cd = await p.evaluate(() => { const r = $('cd').getBoundingClientRect(), c = chartEl.getBoundingClientRect(); return { txt: $('cd').textContent, vis: !$('cd').hidden, left: r.left - c.left, axis: chart.timeScale().width(), y: r.top - c.top, py: series.priceToCoordinate(+rows.at(-1)[4]) }; });
+  check(cd.vis && /^\d\d:\d\d(:\d\d)?$/.test(cd.txt) && Math.abs(cd.left - cd.axis) < 1 && cd.y > cd.py && cd.y - cd.py < 14, 'countdown under the price label: ' + JSON.stringify(cd));
+  await p.screenshot({ path: `${out}/${name}-1-open.png` });
+
+  // hover legend (desktop)
+  if (!opts.hasTouch) { const q = at(0.5, 0.5); const before = await p.textContent('#ohlc'); await p.mouse.move(q.x, q.y); await sleep(200); check((await p.textContent('#ohlc')) !== before, 'OHLC legend follows the mouse'); }
+
+  // every drawing tool
+  const plan = { trend: [[.2, .3], [.6, .5]], ray: [[.3, .7], [.5, .6]], hline: [[.5, .2]], channel: [[.1, .6], [.4, .4], [.2, .8]],
+                 ew5: [[.05, .9], [.12, .6], [.17, .75], [.27, .25], [.32, .4], [.4, .1]], ewabc: [[.45, .1], [.5, .5], [.55, .3], [.6, .8]],
+                 ewtri: [[.62, .3], [.66, .7], [.7, .4], [.74, .62], [.78, .46], [.82, .56]], ewwxy: [[.84, .2], [.87, .6], [.9, .4], [.93, .8]],
+                 ewwxyxz: [[.6, .9], [.64, .95], [.68, .88], [.72, .97], [.76, .9], [.8, .99]], fib: [[.86, .04], [.92, .1]], fibext: [[.12, .14], [.16, .06], [.2, .1]], ewdiag: [[.3, .95], [.34, .8], [.37, .88], [.41, .7], [.44, .84], [.48, .62]] };
+  for (const [tool, pts] of Object.entries(plan)) {
+    await p.selectOption('#tool', tool);
+    for (const [fx, fy] of pts) await tap(fx, fy);
+  }
+  const nd = await p.evaluate(() => drawings.length);
+  check(nd === 12, `all 12 tools drew (${nd})`);
+  check(await p.evaluate(() => !$('tool').querySelector('[value=abcd],[value=xabcd],[value=hs],[value=tri]')), 'only Elliott in the pattern group');
+  check(await p.evaluate(() => $('tool').value === '' && !cv.classList.contains('on')), 'tool resets to none after drawing, chart pannable again');
+  check(await p.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD')).length === 12), 'drawings saved for BTC-USD');
+
+  // drag: a handle moves one point, a line moves the whole drawing, and the chart must not pan meanwhile
+  const scr = async (i, k) => p.evaluate(([i, k]) => { const g = geom(drawings[i], barTimes(), chart.timeScale().width()); return g.q[k]; }, [i, k]);
+  const range0 = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+  const drag = async (from, to) => {
+    const A = { x: box.x + from.x, y: box.y + from.y }, B = { x: box.x + to.x, y: box.y + to.y };
+    if (!opts.hasTouch) { await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(B.x, B.y, { steps: 6 }); await p.mouse.up(); }
+    else { const c = await p.context().newCDPSession(p); const tp = q => [{ x: q.x, y: q.y, id: 1 }];
+      await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: tp(A) });
+      for (let s = 1; s <= 6; s++) await c.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: tp({ x: A.x + (B.x - A.x) * s / 6, y: A.y + (B.y - A.y) * s / 6 }) });
+      await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+    await sleep(250);
+  };
+  const t0 = await scr(0, 0), t1 = await scr(0, 1);
+  await drag(t0, { x: t0.x + 40, y: t0.y + 30 }); // handle of trend line point 0
+  const t0b = await scr(0, 0), t1b = await scr(0, 1);
+  check(Math.abs(t0b.x - t0.x - 40) < 6 && Math.abs(t0b.y - t0.y - 30) < 6 && Math.abs(t1b.x - t1.x) < 2, `handle drag moves one point (${(t0b.x - t0.x).toFixed(0)},${(t0b.y - t0.y).toFixed(0)})`);
+  const mid = { x: (t0b.x + t1b.x) / 2, y: (t0b.y + t1b.y) / 2 };
+  await drag(mid, { x: mid.x - 50, y: mid.y + 20 }); // middle of the line
+  const t0c = await scr(0, 0), t1c = await scr(0, 1);
+  check(Math.abs(t0c.x - t0b.x + 50) < 6 && Math.abs(t1c.x - t1b.x + 50) < 6 && Math.abs(t1c.y - t1b.y - 20) < 6, 'line drag moves the whole drawing');
+  const range1 = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+  check(Math.abs(range1.from - range0.from) < 0.01, 'chart did not pan while dragging a drawing');
+  check(await p.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD'))[0].pts[0].t === drawings[0].pts[0].t), 'moved drawing saved');
+  check(await p.evaluate(() => sel === 0), 'dragged drawing is selected');
+  await p.screenshot({ path: `${out}/${name}-2b-dragged.png` });
+  // floating toolbar on the selected drawing
+  await sleep(150);
+  check(await p.isVisible('#dtb'), 'toolbar shows for the selected drawing');
+  const tbb = await p.locator('#dtb').boundingBox();
+  check(tbb.x >= box.x && tbb.x + tbb.width <= box.x + W + 1 && tbb.y >= box.y, `toolbar stays inside the chart (${tbb.x.toFixed(0)},${tbb.y.toFixed(0)} w${tbb.width.toFixed(0)})`);
+  await p.locator('#dColor').evaluate(el => { el.value = '#ff9800'; el.dispatchEvent(new Event('input')); });
+  await p.locator('#dTextColor').evaluate(el => { el.value = '#ffffff'; el.dispatchEvent(new Event('input')); });
+  await p.selectOption('#dWidth', '3'); await p.selectOption('#dStyle', 'dash'); await p.click('#dText'); await sleep(150);
+  const st0 = await p.evaluate(() => { const { color, textColor, width, style, text } = drawings[0]; return { color, textColor, width, style, text, sel }; });
+  check(st0.color === '#ff9800' && st0.textColor === '#ffffff' && st0.width === 3 && st0.style === 'dash' && st0.text === 'แนวรับ' && st0.sel === 0, 'toolbar sets colour, text colour, width, style, text: ' + JSON.stringify(st0));
+  check(await p.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD'))[0].style === 'dash'), 'style saved');
+  await p.screenshot({ path: `${out}/${name}-2c-toolbar.png` });
+  await p.click('#dLock'); await sleep(100);
+  const lk0 = await scr(0, 0), lm = { x: (lk0.x + (await scr(0, 1)).x) / 2, y: (lk0.y + (await scr(0, 1)).y) / 2 };
+  const rL = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+  await drag(lm, { x: lm.x + 60, y: lm.y + 40 });
+  const lk1 = await scr(0, 0), rL2 = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+  check(Math.abs(lk1.x - lk0.x) < 2 && Math.abs(lk1.y - lk0.y) < 2 && Math.abs(rL2.from - rL.from) < 0.01, 'locked drawing does not move (and the chart does not pan)');
+  check(await p.evaluate(() => sel === 0 && !$('dtb').hidden), 'locked drawing still selectable');
+  await p.click('#dLock'); await sleep(100);
+  check(await p.evaluate(() => !drawings[0].locked), 'unlock');
+  // click empty space deselects and hides the toolbar
+  const em = await free(); if (opts.hasTouch) await p.touchscreen.tap(em.x, em.y); else await p.mouse.click(em.x, em.y); await sleep(150);
+  check(await p.evaluate(() => sel === -1) && !(await p.isVisible('#dtb')), 'tap on empty chart deselects and the toolbar disappears');
+  // reselect by tapping the line, then delete just that one with the toolbar's bin
+  // a spot on the trend line that no other drawing overlaps (what a person would tap)
+  const spot = await p.evaluate(touch => { const [a, b] = geom(drawings[0], barTimes(), chart.timeScale().width()).q;
+    for (let u = 0.05; u < 1; u += 0.05) { const x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u, h = hitTest(x, y, touch); if (h && h.i === 0) return { x, y }; } return null; }, !!opts.hasTouch);
+  check(!!spot, 'trend line has a free spot to tap');
+  const rm = { x: box.x + spot.x, y: box.y + spot.y };
+  if (opts.hasTouch) await p.touchscreen.tap(rm.x, rm.y); else await p.mouse.click(rm.x, rm.y); await sleep(150);
+  check(await p.evaluate(() => sel === 0), 'tapping a line selects it');
+  await p.click('#dDel'); await sleep(100);
+  check(await p.evaluate(() => drawings.length === 11 && sel === -1 && drawings[0].tool === 'ray' && $('dtb').hidden), 'toolbar bin deletes only the selected drawing');
+  // empty-area drag still pans the chart
+  const e0 = await free();
+  await drag({ x: e0.x - box.x, y: e0.y - box.y }, { x: e0.x - box.x - 120, y: e0.y - box.y });
+  const range2 = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+  check(Math.abs(range2.from - range1.from) > 1, 'dragging empty chart still pans');
+
+  // copy / paste / duplicate and tool shortcuts
+  const n0 = await p.evaluate(() => { sel = 0; redraw(); return drawings.length; });
+  const step = await p.evaluate(() => 5 * BAR_MS[cur.bar] / 1000);
+  if (!opts.hasTouch) {
+    await p.keyboard.press('Control+c'); await p.keyboard.press('Control+v'); await sleep(100);
+    const pv = await p.evaluate(() => [drawings.length, drawings.at(-1).tool, drawings.at(-1).pts[0].t - drawings[0].pts[0].t, sel]);
+    check(pv[0] === n0 + 1 && pv[1] === 'ray' && Math.abs(pv[2] - step) < 1e-6 && pv[3] === n0, 'Ctrl+C / Ctrl+V pastes a copy 5 bars right, selected: ' + pv);
+    await p.keyboard.press('Control+d'); await sleep(100);
+    check(await p.evaluate(() => drawings.length) === n0 + 2, 'Ctrl+D duplicates');
+    await p.keyboard.press('Alt+t'); check(await p.evaluate(() => pending?.tool === 'trend' && $('tool').value === 'trend'), 'Alt+T picks Trend line');
+    await p.keyboard.press('Alt+d'); check(await p.evaluate(() => pending?.tool === 'ewdiag'), 'Alt+D picks Diagonal');
+    await p.keyboard.press('Escape');
+    for (let i = 0; i < 2; i++) await p.keyboard.press('Control+z');
+  } else {
+    await p.click('#dCopy'); await sleep(100);
+    check(await p.evaluate(() => drawings.length) === n0 + 1, 'toolbar ⧉ duplicates on phone');
+    await p.click('#undo');
+  }
+  check(await p.evaluate(() => drawings.length) === n0, 'undo removes the pasted copies');
+  // close-price rule toggle: only on Elliott impulse/diagonal
+  await p.evaluate(() => { sel = 0; redraw(); }); await sleep(100);
+  check(await p.evaluate(() => $('dClose').hidden), 'ราคาปิด button hidden for a ray');
+  await p.evaluate(() => { sel = drawings.findIndex(d => d.tool === 'ew5'); redraw(); }); await sleep(100);
+  check(await p.isVisible('#dClose'), 'ราคาปิด button shown for Impulse');
+  await p.click('#dClose'); await sleep(100);
+  check(await p.evaluate(() => drawings[sel].byClose === true && JSON.parse(localStorage.getItem('draw:BTC-USD'))[sel].byClose === true), 'ราคาปิด turns on and is saved');
+  await p.click('#dClose'); await sleep(100);
+  check(await p.evaluate(() => !drawings[sel].byClose), 'ราคาปิด turns off');
+  await p.evaluate(() => { sel = -1; redraw(); });
+  // RSI: own pane with a 0-100 axis
+  const rp = await p.evaluate(() => [chart.panes().length, rsiLine.priceScale().getVisibleRange()]);
+  check(rp[0] === 2 && rp[1].from <= 0.01 && rp[1].to >= 99.99, 'RSI pane axis spans 0-100: ' + JSON.stringify(rp));
+  await p.screenshot({ path: `${out}/${name}-2-drawn.png` });
+
+  // drawings follow a pan
+  const x0 = await p.evaluate(() => timeToX(drawings[0].pts[0].t, barTimes()));
+  const a = await free();
+  if (opts.hasTouch) { await p.evaluate(() => chart.timeScale().scrollToPosition(-20, false)); }
+  else { await p.mouse.move(a.x, a.y); await p.mouse.down(); await p.mouse.move(a.x - 150, a.y, { steps: 5 }); await p.mouse.up(); }
+  await sleep(300);
+  const x1 = await p.evaluate(() => timeToX(drawings[0].pts[0].t, barTimes()));
+  check(Math.abs(x1 - x0) > 20, `trend line moved with the pan (${x0?.toFixed(0)} -> ${x1?.toFixed(0)})`);
+  await p.screenshot({ path: `${out}/${name}-3-panned.png` });
+
+  // undo / escape
+  if (!opts.hasTouch) {
+    await p.keyboard.press('Control+z'); await sleep(100);
+    check(await p.evaluate(() => drawings.length) === 10, 'Ctrl+Z removes the last drawing');
+    await p.selectOption('#tool', 'trend'); await tap(.3, .3); await p.keyboard.press('Escape'); await sleep(100);
+    check(await p.evaluate(() => !pending && drawings.length === 10), 'Esc cancels a half-drawn line');
+  } else { await p.click('#undo'); check(await p.evaluate(() => drawings.length) === 10, 'undo button removes the last drawing'); }
+
+  // timeframe switch keeps drawings, at the same time/price
+  const tp = await p.evaluate(() => drawings[0].pts[0]);
+  await p.selectOption('#bar', '4H'); await p.waitForFunction(() => /แท่ง/.test($('status').textContent) && cur.bar === '4H'); await sleep(800);
+  check(await p.evaluate(() => drawings.length) === 10, 'drawings kept on 4H');
+  await sleep(1100); check(/^\d\d:\d\d:\d\d$/.test(await p.textContent('#cd')), '4H countdown shows hours: ' + await p.textContent('#cd'));
+  const tp2 = await p.evaluate(() => drawings[0].pts[0]);
+  check(tp.t === tp2.t && tp.p === tp2.p, 'drawing anchor unchanged by timeframe');
+  await p.screenshot({ path: `${out}/${name}-4-4h.png` });
+
+  // DOGE: own (empty) drawings, small-price precision, fresh zoom
+  await p.selectOption('#sym', 'DOGE-USD'); await p.waitForFunction(() => cur.instId === 'DOGE-USD' && /แท่ง/.test($('status').textContent)); await sleep(800);
+  check(await p.evaluate(() => drawings.length) === 0, 'DOGE has its own drawings (none)');
+  check(await p.evaluate(() => series.options().priceFormat.precision) === 5, 'DOGE price axis uses 5 decimals');
+  await p.screenshot({ path: `${out}/${name}-5-doge.png` });
+  await p.selectOption('#sym', 'BTC-USD'); await p.waitForFunction(() => cur.instId === 'BTC-USD' && /แท่ง/.test($('status').textContent)); await sleep(500);
+  check(await p.evaluate(() => drawings.length) === 10, 'BTC drawings come back');
+
+  // All history, then a dropped socket must not throw it away
+  await p.click('#all');
+  await p.waitForFunction(() => /ครบทั้งหมด/.test($('status').textContent), null, { timeout: 60000 });
+  await sleep(500); // fitContent runs after the last page
+  const n1 = await p.evaluate(() => rows.length), first = await p.evaluate(() => new Date(+rows[0][0]).toISOString().slice(0, 10));
+  log('  all history:', n1, 'bars from', first, '| status:', await st());
+  check(first < '2020-01-01', 'All reaches before 2020 via Binance');
+  const vis = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+  check(vis.from <= n1 * 0.02 && vis.to >= n1 - 2, `All zooms out to ≥98% of history (bars ${vis.from.toFixed(0)}-${vis.to.toFixed(0)} of ${n1})`);
+  await p.screenshot({ path: `${out}/${name}-6-all.png` });
+  const wsBefore = stats.ws;
+  await wsRef.close(); await sleep(4500);
+  const n2 = await p.evaluate(() => rows.length);
+  check(stats.ws > wsBefore, 'socket reconnected');
+  check(n2 >= n1, `history kept after reconnect (${n1} -> ${n2})`);
+
+  // toggles
+  await p.check('#log'); await p.uncheck('#rsiOn'); await p.uncheck('#emaOn'); await sleep(300);
+  check(await p.evaluate(() => chart.priceScale('right').options().mode) === 1, 'log scale on');
+  check(await p.evaluate(() => !rsiLine && chart.panes().length === 1 && $('rsiVal').hidden && $('emaKey').hidden), 'RSI pane removed, EMA hidden, with their labels');
+  check(!(await p.isVisible('#emaKey')) && !(await p.isVisible('#rsiVal')), 'EMA/RSI labels really gone from the screen');
+  await p.screenshot({ path: `${out}/${name}-7-toggles.png` });
+  await p.uncheck('#log'); await p.check('#rsiOn'); await p.check('#emaOn');
+
+  // clear all (confirm auto-accepted)
+  await p.click('#clear'); await sleep(100);
+  check(await p.evaluate(() => drawings.length) === 0, 'ลบเส้น clears after confirm');
+
+  if (!opts.hasTouch) {
+    await p.selectOption('#bar', '1Dutc'); await p.waitForFunction(() => cur.bar === '1Dutc' && /แท่ง/.test($('status').textContent)); await sleep(600);
+    await p.evaluate(() => { const T = barTimes(), n = T.length; drawings = [{ tool: 'fib', pts: [{ t: T[n - 60], p: Math.max(...rows.slice(-60).map(r => +r[2])) }, { t: T[n - 20], p: Math.min(...rows.slice(-60).map(r => +r[3])) }] }]; sel = -1; redraw(); });
+    await sleep(300); await p.screenshot({ path: `${out}/${name}-8-fib.png` });
+    const fe = await p.evaluate(() => { const T = barTimes(), n = T.length, lo = Math.min(...rows.slice(-90, -60).map(r => +r[3])), hi = Math.max(...rows.slice(-60, -35).map(r => +r[2])), pb = Math.min(...rows.slice(-35, -20).map(r => +r[3]));
+      drawings = [{ tool: 'fibext', pts: [{ t: T[n - 80], p: lo }, { t: T[n - 45], p: hi }, { t: T[n - 25], p: pb }] }]; redraw(); return fibExtLevels(lo, hi, pb).find(f => f.lv === 1).price - (pb + hi - lo); });
+    check(Math.abs(fe) < 1e-6, 'extension 100% = C + (B - A)');
+    await sleep(300); await p.screenshot({ path: `${out}/${name}-9-fibext.png` });
+    const hit = await p.evaluate(() => { const g = geom(drawings[0], barTimes(), chart.timeScale().width()); const [a, b] = g.segs[5]; return hitTest((a.x + b.x) / 2, a.y); });
+    check(hit && hit.i === 0, 'clicking a fib level line selects the fib');
+  }
+  check(errors.length === 0, 'no page/console errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
+  await b.close();
+}
+
+(async () => {
+  await run('desktop', { viewport: { width: 1440, height: 900 } });
+  await run('phone', { ...devices['Pixel 7'] });
+  log('\nrequests:', JSON.stringify(stats));
+  log(problems.length ? `\n${problems.length} PROBLEM(S):\n- ` + problems.join('\n- ') : '\nALL CHECKS PASSED');
+  process.exit(problems.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

@@ -1,0 +1,68 @@
+# Handoff: crypto-chart
+
+A TradingView-style BTC/crypto chart in one static page. The owner uses it daily on an Android phone (Samsung Internet) and a desktop. Talk to them in Thai, and keep the UI text in Thai.
+
+- **Live:** https://stevetar.github.io/crypto-chart/ (GitHub Pages, deploys from `main` about 1–2 minutes after a push; a `?v=N` query busts the phone's cache)
+- **Repo:** `Stevetar/crypto-chart`. Work on `main`: the owner asked for this repo to deploy straight from it.
+- The older `Stevetar/desktop-tutorial` repo is retired: it is linked to the owner's GitHub Desktop, so leave it alone.
+
+## Files
+| File | What |
+|---|---|
+| `index.html` | Everything: HTML, CSS, JS (~780 lines). No build step. |
+| `test.mjs` | Unit and integration checks in Playwright. Mocks every network call. |
+| `walkthrough.cjs` | Clicks through every feature at desktop and phone size and saves screenshots (~80 checks). |
+| `firestore.rules` | Rules deployed in the Firebase console (each user reads and writes only `users/{uid}/…`). |
+| `trades-example.csv` | Example layout for trade import. |
+
+## Libraries (loaded from CDNs, exact versions)
+- lightweight-charts **5.2.1** from unpkg. v5 gives RSI its own pane; markers go through `createSeriesMarkers`.
+- SheetJS **0.18.5** from cdnjs, loaded lazily on first import or sheet link.
+- Firebase compat **11.10.0** from gstatic (app, auth, firestore), loaded at startup.
+
+## Features (all working and tested)
+**Data and indicators**
+- **Prices:** OKX USD index first (`BTC/ETH/SOL/XRP/DOGE-USD`, TF 1m–1W), live over WebSocket, reconnects and back-fills missed bars.
+- **Fallback:** if OKX is unreachable (Thai mobile networks block it), the page switches to Binance `XXXUSDT` on `data-api.binance.vision` / `data-stream.binance.vision`, and the status shows "(Binance …)".
+- **History:** scrolling left pages older bars; **ทั้งหมด** pages to the start on 1D. History before OKX's index (~2020) continues from Binance (2017+). CryptoCompare was removed because it now requires an API key.
+- **Indicators:** RSI 14 in its own pane (0–100 axis, 30/70); EMA 20/50/100/200; Log scale; OHLC legend; candle countdown under the price label.
+
+**Drawing tools** (anchored to time + price, saved per coin in localStorage, synced to Firestore when logged in)
+- **Tools:** Trend, Ray, Horizontal, Parallel channel, Fib Retracement (the owner's 14 levels 0…200%), Fib Extension (trend-based, A-B-C)
+- **Elliott:** Impulse 12345 (warns on broken hard rules), Diagonal 12345 (allows 4 overlapping 1, labels Expanding/Contracting), ABC, ABCDE, WXY, WXYXZ
+- **Editing:** select, drag a handle or the whole line, floating toolbar (colour, text, width, style, lock, duplicate, delete, "ปิด" = check Elliott rules on bar closes)
+- **Shortcuts:** Ctrl+C/V/D/Z, Delete, Esc, Alt+T/R/H/C/F/E/W/D (by `e.code`, so a Thai keyboard layout works)
+
+**Trades and sync**
+- **Trades:** import Excel/CSV, or link a Google Sheet. The link is polled every 30s; tabs `Journal`, `Crypto`, `Crypto(old)` are read through the gviz CSV endpoint and headers are guessed in Thai or English.
+- **Trade markers:** buy markers are green while still held and red once sold or the target is hit.
+- **Google login + cloud sync:** Firebase project `crypto-chart-4607a`, config inside `index.html`. Google sign-in is enabled, `stevetar.github.io` is an authorized domain, and Firestore is in `asia-southeast1` with the rules above. It has been confirmed working on the owner's phone.
+
+## Testing
+```bash
+npm pack lightweight-charts@5.2.1 xlsx@0.18.5 && tar xzf lightweight-charts-5.2.1.tgz && mkdir x && tar xzf xlsx-0.18.5.tgz -C x
+node test.mjs $PWD/package/dist/lightweight-charts.standalone.production.js $PWD/x/package/dist/xlsx.full.min.js   # prints "ok"
+node walkthrough.cjs $PWD/index.html $PWD/package/dist/lightweight-charts.standalone.production.js /tmp/shots     # "ALL CHECKS PASSED"
+```
+- Playwright and Chromium come preinstalled in the cloud container. If an ESM `import` of playwright fails, use `createRequire`, as `test.mjs` does.
+- Tests set `window.FIREBASE_CONFIG = null` to run local-only. The sync test fakes Firebase across two browser contexts.
+- The cloud container's proxy blocks `github.io`, so the live page can't be opened from there; test against mocks. The environment allows `www.okx.com`, `data-api.binance.vision` and `min-api.cryptocompare.com` for real price data.
+- After UI changes, look at walkthrough screenshots. Two traps were caught this way: `[hidden]` losing to `display:flex` (fixed by the global `[hidden]{display:none!important}`), and the toolbar eating taps.
+
+## Conventions
+- **Code style:** smallest working change; `ponytail:` comments mark deliberate shortcuts and their upgrade path. The owner turned on the ponytail skill (`/ponytail full`).
+- **Commits:** end with the Co-Authored-By and Claude-Session lines the harness asks for.
+- **Data honesty:** price analysis is a wave count, not a prediction. Say what is assumed, and never invent numbers.
+
+## Open ideas the owner may ask for next
+- Price alerts (the ⏰ in TradingView's toolbar). They need a server or push service to work while the page is closed, so this was not built.
+- Toggles for individual Fib levels, a 66% level in retracement and 123.6% in extension (offered, not yet requested).
+- Per-line EMA toggles and colours (offered).
+
+## Last analysis given (weekly BTCUSDT, for continuity)
+- **Count:** 0 = 3,156 (2018-12-10) → ① 69,000 (2021-11-08) → ② 15,476 (2022-11-21) → ③ 126,200 (2025-10-06) → ④? 40,833 (2026-11-30)
+- **Shape:** a diagonal, since 4 overlaps 1. It looks expanding on a linear scale and contracting on log.
+- **Wave 4:** an A-B-C (80,600 / 97,924 / 40,833) with C = 1.25×A. The low retraced 77.1% of wave 3, so 39–41k is a confluence zone.
+- **Wave 5 targets** (Fib extension 15,476 / 126,200 / 40,833): 151.6k / 177.7k / 220k.
+- **Bear alternative:** −77% to −84% from the top gives 29k–20k.
+- **Weekly-close pivots:** above 52–53k leans up; below 40,833 leans down; below 15,476 the count is invalid.
