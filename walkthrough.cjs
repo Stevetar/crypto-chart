@@ -109,6 +109,26 @@ async function run(name, opts) {
       await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
     await sleep(250);
   };
+  if (opts.hasTouch) { // touch: a drag on an unselected line pans the chart and leaves the line alone
+    const pts1 = await p.evaluate(() => JSON.stringify(drawings[1].pts)), u0 = await scr(1, 0), u1 = await scr(1, 1), um = { x: (u0.x + u1.x) / 2, y: (u0.y + u1.y) / 2 };
+    await p.evaluate(() => { sel = 0; redraw(); });
+    const rU = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+    await drag(um, { x: um.x + 60, y: um.y });
+    const u0b = await scr(1, 0), rU2 = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+    check(Math.abs(u0b.y - u0.y) < 1 && Math.abs(rU2.from - rU.from) > 0.5 && pts1 === await p.evaluate(() => JSON.stringify(drawings[1].pts)) && await p.evaluate(() => sel === 0), 'touch drag on an unselected line pans the chart and leaves the line alone');
+    await p.evaluate(r => chart.timeScale().setVisibleLogicalRange(r), rU); await sleep(200);
+    // pinch with one finger on the selected line: the line must not move
+    const s0 = await scr(0, 0), s1 = await scr(0, 1), sm = { x: box.x + (s0.x + s1.x) / 2, y: box.y + (s0.y + s1.y) / 2 };
+    const c = await p.context().newCDPSession(p), two = d => [{ x: sm.x, y: sm.y, id: 1 }, { x: sm.x + 40 + d, y: sm.y + 40 + d, id: 2 }];
+    await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: sm.x, y: sm.y, id: 1 }] });
+    await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: two(0) });
+    for (let d = 10; d <= 60; d += 10) await c.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: two(d) });
+    await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(250);
+    const pz = await p.evaluate(() => drawings[0].pts.map(q => q.t + ':' + q.p).join());
+    await p.evaluate(r => chart.timeScale().setVisibleLogicalRange(r), rU); await sleep(200);
+    const s0b = await scr(0, 0);
+    check(Math.abs(s0b.x - s0.x) < 2 && Math.abs(s0b.y - s0.y) < 2 && pz === await p.evaluate(() => drawings[0].pts.map(q => q.t + ':' + q.p).join()), 'pinch starting on the selected line does not move it');
+  }
   const t0 = await scr(0, 0), t1 = await scr(0, 1);
   await drag(t0, { x: t0.x + 40, y: t0.y + 30 }); // handle of trend line point 0
   const t0b = await scr(0, 0), t1b = await scr(0, 1);
@@ -143,6 +163,19 @@ async function run(name, opts) {
   check(await p.evaluate(() => sel === 0 && !$('dtb').hidden), 'locked drawing still selectable');
   await p.click('#dLock'); await sleep(100);
   check(await p.evaluate(() => !drawings[0].locked), 'unlock');
+  // a line lying between a selected Fib's levels can still be tapped
+  const inner = await p.evaluate(() => { const w = chart.timeScale().width(), T = barTimes(), f = drawings.findIndex(d => d.tool === 'fib');
+    const t = T[Math.floor(T.length * 0.4)], t2 = T[Math.floor(T.length * 0.6)], [lo, hi] = [series.coordinateToPrice(400), series.coordinateToPrice(100)];
+    drawings[f].pts = [{ t, p: lo }, { t: t2, p: hi }]; sel = f;
+    const ys = geom(drawings[f], T, w).segs.filter(Boolean).map(sg => sg[0].y).filter(y => y > 100 && y < 400).sort((a, b) => a - b);
+    let gap = 0, my = 0; for (let j = 1; j < ys.length; j++) if (ys[j] - ys[j - 1] > gap) { gap = ys[j] - ys[j - 1]; my = ys[j - 1] + 10; } // 10px from a level: inside a finger's reach of the Fib
+    const pr = series.coordinateToPrice(my); drawings.push({ tool: 'trend', pts: [{ t, p: pr }, { t: t2, p: pr }] }); redraw();
+    const q = geom(drawings.at(-1), T, w).q; return { x: (q[0].x + q[1].x) / 2, y: q[0].y, n: drawings.length - 1, f, gap };
+  });
+  if (opts.hasTouch) await p.touchscreen.tap(box.x + inner.x, box.y + inner.y); else await p.mouse.click(box.x + inner.x, box.y + inner.y); await sleep(150);
+  check(await p.evaluate(n => sel === n, inner.n), `line 10px from a selected Fib level can be tapped (gap ${inner.gap.toFixed(0)}px)`);
+  await p.screenshot({ path: `${out}/${name}-2d-inside-fib.png` });
+  await p.evaluate(n => { drawings.splice(n, 1); sel = 0; saveDrawings(); redraw(); }, inner.n);
   // click empty space deselects and hides the toolbar
   const em = await free(); if (opts.hasTouch) await p.touchscreen.tap(em.x, em.y); else await p.mouse.click(em.x, em.y); await sleep(150);
   check(await p.evaluate(() => sel === -1) && !(await p.isVisible('#dtb')), 'tap on empty chart deselects and the toolbar disappears');

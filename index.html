@@ -659,21 +659,30 @@ const distSeg = (x, y, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L = dx *
 function hitTest(x, y, touch) {
   const T = barTimes(), w = chart.timeScale().width(), r = touch ? 16 : 7; // fingers need a bigger target
   if (x > w) return null; // price axis
-  const order = drawings.map((_, i) => drawings.length - 1 - i); // topmost first...
-  if (sel >= 0) order.unshift(sel); // ...but the selected one wins where lines overlap (crowded phone screens)
-  for (const i of order) {
-    const ge = geom(drawings[i], T, w);
-    if (!ge) continue;
-    const k = ge.q.findIndex(p => Math.hypot(p.x - x, p.y - y) <= r + 2);
-    if (k >= 0) return { i, k };
-    if (ge.segs.some(sg => sg && distSeg(x, y, sg[0], sg[1]) <= r)) return { i, k: -1 };
-  }
-  return null;
+  let best = null; // the closest line wins, so a trend line inside a Fib's levels can still be picked
+  drawings.forEach((d, i) => {
+    const ge = geom(d, T, w);
+    if (!ge) return;
+    const bias = (i === sel ? 3 : 0) + i * 1e-3; // selected one, then the topmost, wins a near-tie
+    const take = (dist, k) => { if (!best || dist - bias < best.s) best = { i, k, s: dist - bias }; };
+    ge.q.forEach((p, k) => { const dd = Math.hypot(p.x - x, p.y - y); if (dd <= r + 2) take(dd - 6, k); }); // handles beat the line through them
+    ge.segs.forEach(sg => { if (sg) { const dd = distSeg(x, y, sg[0], sg[1]); if (dd <= r) take(dd, -1); } });
+  });
+  return best && { i: best.i, k: best.k };
 }
-// Capture phase, so a hit never reaches the chart (no pan while dragging a line); a miss passes through untouched
+// Capture phase, so a hit never reaches the chart (no pan while dragging a line); a miss passes through untouched.
+// Touch: only the selected drawing can be dragged; anything else is picked by a still tap on lift, so pinch and pan
+// starting on a line still move the chart. A second finger cancels a drag.
+let tap = null;
 function grab(e) {
   if (pending || (e.button ?? 0) !== 0 || e.target.closest?.('#dtb')) return;
-  const { x, y } = local(e), hit = hitTest(x, y, e.pointerType === 'touch' || !!e.touches);
+  const touch = e.pointerType === 'touch' || !!e.touches;
+  if (touch && (e.touches?.length > 1 || (e.type === 'pointerdown' && (drag || tap)))) { // pinch
+    if (drag) { drawings[drag.i].pts = drag.orig; drag = null; redraw(); }
+    tap = null; return;
+  }
+  const { x, y } = local(e), hit = hitTest(x, y, touch);
+  if (touch && hit?.i !== sel) { if (e.type === 'pointerdown') tap = { i: hit ? hit.i : -1, x, y, id: e.pointerId }; return; }
   if (!hit) { if (e.type === 'pointerdown' && sel >= 0) { sel = -1; redraw(); } return; }
   e.stopPropagation(); if (e.cancelable) e.preventDefault();
   if (e.type !== 'pointerdown') return; // mousedown / touchstart are only blocked from the chart
@@ -684,6 +693,7 @@ function grab(e) {
 }
 ['pointerdown', 'mousedown', 'touchstart'].forEach(ev => chartEl.addEventListener(ev, grab, { capture: true, passive: false }));
 addEventListener('pointermove', e => {
+  if (tap && e.pointerId === tap.id) { const { x, y } = local(e); if (Math.hypot(x - tap.x, y - tap.y) > 8) tap = null; } // a pan, not a tap
   if (!drag || e.pointerId !== drag.id) {
     if (!pending && !drag && e.pointerType === 'mouse' && chartEl.contains(e.target)) { const { x, y } = local(e); chartEl.style.cursor = hitTest(x, y) ? 'move' : ''; }
     return;
@@ -697,7 +707,10 @@ addEventListener('pointermove', e => {
   });
   redraw();
 });
-const drop = e => { if (drag && e.pointerId === drag.id) { if (drag.moved) saveDrawings(); drag = null; if (remoteWaiting) applyRemote(remoteWaiting); } };
+const drop = e => {
+  if (tap && e.pointerId === tap.id) { if (e.type === 'pointerup') { sel = tap.i; redraw(); } tap = null; }
+  if (drag && e.pointerId === drag.id) { if (drag.moved) saveDrawings(); drag = null; if (remoteWaiting) applyRemote(remoteWaiting); }
+};
 addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
 
 $('tool').onchange = e => { setTool(e.target.value); e.target.blur(); }; // focus left on the dropdown would swallow Esc
