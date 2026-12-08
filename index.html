@@ -595,12 +595,14 @@ function fib(g, d, q, segs, w, lw) {
   if (!lv) return; // not all points placed yet
   const dec = Math.abs(d.pts[0].p) < 1 ? 5 : Math.abs(d.pts[0].p) < 10 ? 4 : 2;
   g.setLineDash([1.5, 3]); g.lineWidth = 1; g.textBaseline = 'middle';
+  let lastY = -1e9; // zoomed out, levels crowd together: skip a label that would overprint the one before
   lines.forEach((seg, i) => {
     if (!seg) return; // level off the price scale
     const [a, b] = seg, f = lv[i], txt = `${(f.lv * 100).toFixed(2)}% (${f.price.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })})`;
     g.strokeStyle = g.fillStyle = f.color; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
     const tw = g.measureText(txt).width, left = a.x - tw - 6 >= 0; // left of the line, or just inside it near the screen edge
     const tx = left ? a.x - 6 - tw : a.x + 4, ty = left ? a.y : a.y - 8;
+    if (Math.abs(ty - lastY) < 14) return; lastY = ty;
     g.fillStyle = 'rgba(19,23,34,.75)'; g.fillRect(tx - 2, ty - 7, tw + 4, 14); // readable over candles
     g.fillStyle = f.color; g.textAlign = 'left'; g.fillText(txt, tx, ty);
   });
