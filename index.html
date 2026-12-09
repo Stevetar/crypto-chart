@@ -55,6 +55,7 @@
       <option value="">✎ วาด</option>
       <optgroup label="Trend"><option value="trend">Trend line</option><option value="ray">Ray</option><option value="hline">เส้นแนวนอน</option><option value="channel">Parallel channel</option></optgroup>
       <optgroup label="Fibonacci"><option value="fib">Fib Retracement</option><option value="fibext">Fib Extension (Trend-Based)</option></optgroup>
+      <optgroup label="วัดระยะ"><option value="prange">ช่วงราคา</option><option value="drange">ช่วงเวลา</option><option value="dprange">ช่วงราคา + เวลา</option></optgroup>
       <optgroup label="Elliott Wave"><option value="ew5">Impulse (12345)</option><option value="ewdiag">Diagonal (12345)</option><option value="ewabc">Correction (ABC)</option><option value="ewtri">Triangle (ABCDE)</option><option value="ewwxy">Double Combo (WXY)</option><option value="ewwxyxz">Triple Combo (WXYXZ)</option></optgroup>
     </select>
     <button id="undo" type="button" title="ย้อนเส้นล่าสุด (Ctrl+Z)" aria-label="ย้อนเส้นล่าสุด">↶</button>
@@ -395,7 +396,7 @@ $('all').onclick = async () => {
 };
 
 // ---- drawing tools: trend lines and Elliott waves, anchored to time + price so they follow pan, zoom and timeframe ----
-const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, fib: 2, fibext: 3, ew5: 6, ewdiag: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6 }; // clicks per tool
+const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, fib: 2, fibext: 3, ew5: 6, ewdiag: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6, prange: 2, drange: 2, dprange: 2 }; // clicks per tool
 const NAMES = { ew5: ['', '1', '2', '3', '4', '5'], ewdiag: ['', '1', '2', '3', '4', '5'], ewabc: ['', 'A', 'B', 'C'], ewtri: ['', 'A', 'B', 'C', 'D', 'E'], ewwxy: ['', 'W', 'X', 'Y'], ewwxyxz: ['', 'W', 'X', 'Y', 'X', 'Z'] };
 const cv = $('draw'), chartEl = $('chart');
 let drawings = [], pending = null, hover = null, raf, sel = -1, drag = null;
@@ -504,6 +505,7 @@ function geom(d, T, w) {
     const lv = levelsOf(d), x0 = d.tool === 'fib' ? Math.min(q[0].x, q[1]?.x ?? q[0].x) : q[2]?.x; // extension levels start at C
     if (lv) for (const f of lv) { const y = series.priceToCoordinate(f.price); segs.push(y == null ? null : [{ x: x0, y }, { x: w, y }]); }
   }
+  else if (MEASURE[d.tool]) { if (n > 1) { const [a, b] = q, c = { x: b.x, y: a.y }, e = { x: a.x, y: b.y }; segs.push([a, c], [c, b], [b, e], [e, a]); } } // the box
   else if (d.tool === 'channel') {
     if (n > 1) segs.push([q[0], q[1]]);
     if (n > 2) { const dy = q[2].y - yAt(q[0], q[1], q[2].x); segs.push([{ x: q[0].x, y: q[0].y + dy }, { x: q[1].x, y: q[1].y + dy }]); }
@@ -609,10 +611,33 @@ function fib(g, d, q, segs, w, lw) {
   g.setLineDash([]); g.strokeStyle = d.color || '#2962ff'; g.lineWidth = lw;
 }
 
+// Measurers: a shaded box with arrows, labelled with the price change and/or the bars and time between the points
+const MEASURE = { prange: 'p', drange: 't', dprange: 'pt' };
+const span = s => { s = Math.abs(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.round(s % 3600 / 60); return [d && d + 'd', h && h + 'h', !d && m && m + 'm'].filter(Boolean).join(' ') || '0m'; };
+function arrow(g, a, b) {
+  const r = Math.atan2(b.y - a.y, b.x - a.x); g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
+  for (const k of [-1, 1]) { g.moveTo(b.x, b.y); g.lineTo(b.x - 7 * Math.cos(r + k * .5), b.y - 7 * Math.sin(r + k * .5)); } g.stroke();
+}
+function measure(g, d, q, w) {
+  const [a, b] = q, m = MEASURE[d.tool], [p0, p1] = d.pts.map(p => p.p), up = p1 >= p0, c = d.color || ((m === 't' ? b.x >= a.x : up) ? '#2962ff' : '#f23645'); // date range: blue forward in time
+  g.fillStyle = c; g.globalAlpha = .15; g.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); g.globalAlpha = 1;
+  g.strokeStyle = c; g.lineWidth = 1.5; const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  if (m.includes('p')) arrow(g, { x: mx, y: a.y }, { x: mx, y: b.y });
+  if (m.includes('t')) arrow(g, { x: a.x, y: my }, { x: b.x, y: my });
+  const dec = Math.abs(p0) < 1 ? 5 : Math.abs(p0) < 10 ? 4 : 2, sg = up ? '+' : '−';
+  const lines = [m.includes('p') && `${sg}${Math.abs(p1 - p0).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })} (${sg}${Math.abs((p1 / p0 - 1) * 100).toFixed(2)}%)`,
+    m.includes('t') && `${Math.round((b.x - a.x) / chart.timeScale().options().barSpacing)} แท่ง, ${span(d.pts[1].t - d.pts[0].t)}`].filter(Boolean);
+  g.font = '12px system-ui, sans-serif'; const tw = Math.max(...lines.map(t => g.measureText(t).width)) + 12, th = lines.length * 16 + 6;
+  const ly = b.y < a.y ? Math.min(a.y, b.y) - th - 6 : Math.max(a.y, b.y) + 6; // beyond the end the move went to
+  const lx = Math.max(tw / 2, Math.min(w - tw / 2, mx)); // keep the label on screen near the edges
+  g.fillStyle = c; g.fillRect(lx - tw / 2, ly, tw, th); g.fillStyle = '#fff'; g.textAlign = 'center';
+  lines.forEach((t, i) => g.fillText(t, lx, ly + 11 + i * 16));
+}
+
 function shape(g, d, { q, segs }, w) {
   const blue = d.color || '#2962ff', ink = d.textColor || '#d1d4dc', t = d.tool, names = NAMES[t], lw = d.width || 1.5;
   g.strokeStyle = blue; g.lineWidth = d.picked ? lw + 1 : lw; g.setLineDash(d.style === 'dash' ? [6, 4] : d.style === 'dot' ? [1.5, 3] : []); g.font = '12px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  if (t === 'fib' || t === 'fibext') fib(g, d, q, segs, w, lw); else
+  if (t === 'fib' || t === 'fibext') fib(g, d, q, segs, w, lw); else if (MEASURE[t]) { if (q.length > 1) measure(g, d, q, w); } else
   for (const [a, b] of segs) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
   g.setLineDash([]);
   if (t === 'channel' && segs.length === 2) { // shade between the two rails

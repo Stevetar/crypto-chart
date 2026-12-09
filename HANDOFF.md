@@ -28,7 +28,7 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - **Indicators:** RSI 14 in its own pane (0–100 axis, 30/70); EMA 20/50/100/200; Log scale; OHLC legend; candle countdown under the price label.
 
 **Drawing tools** (anchored to time + price, saved per coin in localStorage, synced to Firestore when logged in)
-- **Tools:** Trend, Ray, Horizontal, Parallel channel, Fib Retracement (the owner's 14 levels 0…200%), Fib Extension (trend-based, A-B-C)
+- **Tools:** ช่วงราคา / ช่วงเวลา / ช่วงราคา+เวลา (measurers: shaded box, arrows, label with change, %, bars and time), Trend, Ray, Horizontal, Parallel channel, Fib Retracement (the owner's 14 levels 0…200%), Fib Extension (trend-based, A-B-C)
 - **Elliott:** Impulse 12345 (warns on broken hard rules), Diagonal 12345 (allows 4 overlapping 1, labels Expanding/Contracting), ABC, ABCDE, WXY, WXYXZ
 - **Editing:** select, drag a handle or the whole line, floating toolbar (colour, text, width, style, lock, duplicate, delete, "ปิด" = check Elliott rules on bar closes)
 - **นำเข้าเส้น:** paste a JSON array of drawings (`{tool, pts:[{t:'YYYY-MM-DD' (UTC day) or chart time, p}], color, text…}`); valid ones are added to the current coin and synced.

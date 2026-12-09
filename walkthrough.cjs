@@ -86,16 +86,17 @@ async function run(name, opts) {
   const plan = { trend: [[.2, .3], [.6, .5]], ray: [[.3, .7], [.5, .6]], hline: [[.5, .2]], channel: [[.1, .6], [.4, .4], [.2, .8]],
                  ew5: [[.05, .9], [.12, .6], [.17, .75], [.27, .25], [.32, .4], [.4, .1]], ewabc: [[.45, .1], [.5, .5], [.55, .3], [.6, .8]],
                  ewtri: [[.62, .3], [.66, .7], [.7, .4], [.74, .62], [.78, .46], [.82, .56]], ewwxy: [[.84, .2], [.87, .6], [.9, .4], [.93, .8]],
-                 ewwxyxz: [[.6, .9], [.64, .95], [.68, .88], [.72, .97], [.76, .9], [.8, .99]], fib: [[.86, .04], [.92, .1]], fibext: [[.12, .14], [.16, .06], [.2, .1]], ewdiag: [[.3, .95], [.34, .8], [.37, .88], [.41, .7], [.44, .84], [.48, .62]] };
+                 ewwxyxz: [[.6, .9], [.64, .95], [.68, .88], [.72, .97], [.76, .9], [.8, .99]], fib: [[.86, .04], [.92, .1]], fibext: [[.12, .14], [.16, .06], [.2, .1]], ewdiag: [[.3, .95], [.34, .8], [.37, .88], [.41, .7], [.44, .84], [.48, .62]],
+                 prange: [[.55, .55], [.6, .35]], drange: [[.62, .15], [.72, .2]], dprange: [[.75, .3], [.85, .5]] };
   for (const [tool, pts] of Object.entries(plan)) {
     await p.selectOption('#tool', tool);
     for (const [fx, fy] of pts) await tap(fx, fy);
   }
   const nd = await p.evaluate(() => drawings.length);
-  check(nd === 12, `all 12 tools drew (${nd})`);
+  check(nd === 15, `all 15 tools drew (${nd})`);
   check(await p.evaluate(() => !$('tool').querySelector('[value=abcd],[value=xabcd],[value=hs],[value=tri]')), 'only Elliott in the pattern group');
   check(await p.evaluate(() => $('tool').value === '' && !cv.classList.contains('on')), 'tool resets to none after drawing, chart pannable again');
-  check(await p.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD')).length === 12), 'drawings saved for BTC-USD');
+  check(await p.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD')).length === 15), 'drawings saved for BTC-USD');
 
   // drag: a handle moves one point, a line moves the whole drawing, and the chart must not pan meanwhile
   const scr = async (i, k) => p.evaluate(([i, k]) => { const g = geom(drawings[i], barTimes(), chart.timeScale().width()); return g.q[k]; }, [i, k]);
@@ -114,8 +115,8 @@ async function run(name, opts) {
     await p.evaluate(() => { sel = 0; redraw(); });
     const rU = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
     await drag(um, { x: um.x + 60, y: um.y });
-    const u0b = await scr(1, 0), rU2 = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
-    check(Math.abs(u0b.y - u0.y) < 1 && Math.abs(rU2.from - rU.from) > 0.5 && pts1 === await p.evaluate(() => JSON.stringify(drawings[1].pts)) && await p.evaluate(() => sel === 0), 'touch drag on an unselected line pans the chart and leaves the line alone');
+    const rU2 = await p.evaluate(() => chart.timeScale().getVisibleLogicalRange());
+    check(Math.abs(rU2.from - rU.from) > 0.5 && pts1 === await p.evaluate(() => JSON.stringify(drawings[1].pts)) && await p.evaluate(() => sel === 0), 'touch drag on an unselected line pans the chart and leaves the line alone'); // pixels may shift: the price scale autoscales after a pan
     await p.evaluate(r => chart.timeScale().setVisibleLogicalRange(r), rU); await sleep(200);
     // pinch with one finger on the selected line: the line must not move
     const s0 = await scr(0, 0), s1 = await scr(0, 1), sm = { x: box.x + (s0.x + s1.x) / 2, y: box.y + (s0.y + s1.y) / 2 };
@@ -188,7 +189,7 @@ async function run(name, opts) {
   if (opts.hasTouch) await p.touchscreen.tap(rm.x, rm.y); else await p.mouse.click(rm.x, rm.y); await sleep(150);
   check(await p.evaluate(() => sel === 0), 'tapping a line selects it');
   await p.click('#dDel'); await sleep(100);
-  check(await p.evaluate(() => drawings.length === 11 && sel === -1 && drawings[0].tool === 'ray' && $('dtb').hidden), 'toolbar bin deletes only the selected drawing');
+  check(await p.evaluate(() => drawings.length === 14 && sel === -1 && drawings[0].tool === 'ray' && $('dtb').hidden), 'toolbar bin deletes only the selected drawing');
   // empty-area drag still pans the chart
   const e0 = await free();
   await drag({ x: e0.x - box.x, y: e0.y - box.y }, { x: e0.x - box.x - 120, y: e0.y - box.y });
@@ -242,15 +243,15 @@ async function run(name, opts) {
   // undo / escape
   if (!opts.hasTouch) {
     await p.keyboard.press('Control+z'); await sleep(100);
-    check(await p.evaluate(() => drawings.length) === 10, 'Ctrl+Z removes the last drawing');
+    check(await p.evaluate(() => drawings.length) === 13, 'Ctrl+Z removes the last drawing');
     await p.selectOption('#tool', 'trend'); await tap(.3, .3); await p.keyboard.press('Escape'); await sleep(100);
-    check(await p.evaluate(() => !pending && drawings.length === 10), 'Esc cancels a half-drawn line');
-  } else { await p.click('#undo'); check(await p.evaluate(() => drawings.length) === 10, 'undo button removes the last drawing'); }
+    check(await p.evaluate(() => !pending && drawings.length === 13), 'Esc cancels a half-drawn line');
+  } else { await p.click('#undo'); check(await p.evaluate(() => drawings.length) === 13, 'undo button removes the last drawing'); }
 
   // timeframe switch keeps drawings, at the same time/price
   const tp = await p.evaluate(() => drawings[0].pts[0]);
   await p.selectOption('#bar', '4H'); await p.waitForFunction(() => /แท่ง/.test($('status').textContent) && cur.bar === '4H'); await sleep(800);
-  check(await p.evaluate(() => drawings.length) === 10, 'drawings kept on 4H');
+  check(await p.evaluate(() => drawings.length) === 13, 'drawings kept on 4H');
   await sleep(1100); check(/^\d\d:\d\d:\d\d$/.test(await p.textContent('#cd')), '4H countdown shows hours: ' + await p.textContent('#cd'));
   const tp2 = await p.evaluate(() => drawings[0].pts[0]);
   check(tp.t === tp2.t && tp.p === tp2.p, 'drawing anchor unchanged by timeframe');
@@ -262,7 +263,7 @@ async function run(name, opts) {
   check(await p.evaluate(() => series.options().priceFormat.precision) === 5, 'DOGE price axis uses 5 decimals');
   await p.screenshot({ path: `${out}/${name}-5-doge.png` });
   await p.selectOption('#sym', 'BTC-USD'); await p.waitForFunction(() => cur.instId === 'BTC-USD' && /แท่ง/.test($('status').textContent)); await sleep(500);
-  check(await p.evaluate(() => drawings.length) === 10, 'BTC drawings come back');
+  check(await p.evaluate(() => drawings.length) === 13, 'BTC drawings come back');
 
   // All history, then a dropped socket must not throw it away
   await p.click('#all');
