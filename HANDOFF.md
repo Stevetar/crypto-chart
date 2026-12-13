@@ -32,6 +32,7 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - **Elliott:** Impulse 12345 (warns on broken hard rules), Diagonal 12345 (allows 4 overlapping 1, labels Expanding/Contracting), ABC, ABCDE, WXY, WXYXZ
 - **Editing:** select, drag a handle or the whole line, floating toolbar (colour, text, width, style, lock, duplicate, delete, "ปิด" = check Elliott rules on bar closes)
 - **นำเข้าเส้น:** paste a JSON array of drawings (`{tool, pts:[{t:'YYYY-MM-DD' (UTC day) or chart time, p}], color, text…}`); valid ones are added to the current coin and synced.
+- **Control from a script (`window.cc`):** for an agent driving the page in the owner's Chrome. `await cc.go('ETH-USD','4H')` switches coin/TF, `cc.draw([...])` adds drawings in the import format (ISO times like `2026-12-05T12:00:00Z` work for intraday points), `cc.view(from, to)` zooms to a time range, plus `cc.list()`, `cc.remove(i)`, `cc.clear()`, `cc.state()`.
 - **Touch:** only the selected drawing drags; other lines are picked by a still tap, so pinch/pan starting on a line moves the chart. Hit-testing picks the nearest line (so a line inside a Fib can be tapped).
 - **Shortcuts:** Ctrl+C/V/D/Z, Delete, Esc, Alt+T/R/H/C/F/E/W/D (by `e.code`, so a Thai keyboard layout works)
 

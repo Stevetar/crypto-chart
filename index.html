@@ -764,16 +764,36 @@ function paste() {
 }
 $('dCopy').onclick = () => { if (copySel()) paste(); };
 $('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw(); } else if (drawings.length) { drawings.pop(); sel = -1; saveDrawings(); } };
-// paste a set of drawings as JSON: [{ tool, pts: [{ t: '2026-12-05' (UTC date) or chart time, p }], color, text, ... }]
+// a point's time: 'YYYY-MM-DD' / ISO string (UTC) or chart time
+const toTime = t => typeof t === 'string' ? Date.parse(t) / 1000 + TZ : +t;
+// add drawings from JSON: [{ tool, pts: [{ t, p }], color, text, ... }]; returns how many were added
+function addDrawings(list) {
+  const add = [].concat(list).filter(d => d.pts?.length === TOOLS[d.tool]).map(d => ({ ...d, pts: d.pts.map(q => ({ t: toTime(q.t), p: +q.p })) }));
+  if (!add.length || add.some(d => d.pts.some(q => !isFinite(q.t) || !isFinite(q.p)))) throw Error('ไม่พบเส้นที่ใช้ได้');
+  drawings.push(...add); sel = -1; saveDrawings();
+  return add.length;
+}
 $('impDraw').onclick = () => {
   const s = prompt('วาง JSON ของเส้น (เพิ่มเข้ากราฟ ' + cur.instId + ')');
   if (!s?.trim()) return;
-  try {
-    const add = [].concat(JSON.parse(s)).filter(d => d.pts?.length === TOOLS[d.tool])
-      .map(d => ({ ...d, pts: d.pts.map(q => ({ t: typeof q.t === 'string' ? Date.parse(q.t) / 1000 + TZ : +q.t, p: +q.p })) }));
-    if (!add.length || add.some(d => d.pts.some(q => !isFinite(q.t) || !isFinite(q.p)))) throw Error('ไม่พบเส้นที่ใช้ได้');
-    drawings.push(...add); sel = -1; saveDrawings();
-  } catch (e) { alert('นำเข้าเส้นไม่ได้: ' + e.message); }
+  try { addDrawings(JSON.parse(s)); } catch (e) { alert('นำเข้าเส้นไม่ได้: ' + e.message); }
+};
+// control from a script or an agent (e.g. Claude in Chrome): await cc.go('ETH-USD', '4H'); cc.draw([...]); cc.view('2026-12-01', '2026-12-13')
+// ponytail: same lines as the import button; a #draw= link for the phone would need care with the first cloud sync overwriting it
+const cc = window.cc = {
+  async go(sym = cur.instId, bar = cur.bar) {
+    const ok = (id, v) => [...$(id).options].some(o => o.value === v);
+    bar = { '1D': '1Dutc', '1W': '1Wutc' }[bar] || bar;
+    if (!ok('sym', sym) || !ok('bar', bar)) throw Error(`ไม่มี ${sym} ${bar}`);
+    $('sym').value = sym; $('bar').value = bar; await load();
+    return cc.state();
+  },
+  draw: addDrawings,
+  list: () => JSON.parse(JSON.stringify(drawings)),
+  remove(i) { drawings.splice(i, 1); sel = -1; saveDrawings(); return drawings.length; },
+  clear() { const n = drawings.length; drawings = []; sel = -1; saveDrawings(); return n; },
+  view(from, to) { chart.timeScale().setVisibleRange({ from: toTime(from), to: toTime(to) }); redraw(); },
+  state: () => ({ sym: cur.instId, bar: cur.bar, bars: rows.length, last: +rows.at(-1)?.[4] || null, drawings: drawings.length }),
 };
 $('clear').onclick = () => {
   if (sel >= 0) { drawings.splice(sel, 1); sel = -1; saveDrawings(); } // the selected one only
