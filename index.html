@@ -47,6 +47,7 @@
   <label><input id="rsiOn" type="checkbox" checked> RSI</label>
   <label><input id="emaOn" type="checkbox" checked> EMA</label>
   <label title="ธีมคลีน: EMA เหลือ 50/200 ไม่มีตาราง ป้ายและเส้นช่วยเล็กและจางลง"><input id="clean" type="checkbox" checked> คลีน</label>
+  <label title="โชว์หรือซ่อนลูกศรซื้อขายจากชีต"><input id="tradesOn" type="checkbox" checked> ซื้อขาย</label>
   <button id="imp" type="button">นำเข้าเทรด</button>
   <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
   <button id="sheet" type="button">ชีท</button>
@@ -194,6 +195,7 @@ function parseTrades(table) {
 
 function marks() {
   const base = cur?.instId.split('-')[0], out = [];
+  if (localStorage.getItem('tradesOn') === '0') return markersApi.setMarkers([]); // hidden by the ซื้อขาย box
   for (const t of trades) {
     if (t.sym && !t.sym.includes(base)) continue; // no symbol column = show on every chart
     let lo = 0, hi = rows.length - 1, i = -1;      // the bar containing the trade: last bar starting at or before it
@@ -860,6 +862,8 @@ function applyTheme() {
   redraw();
 }
 $('emaOn').onchange = applyTheme;
+$('tradesOn').checked = localStorage.getItem('tradesOn') !== '0';
+$('tradesOn').onchange = e => { localStorage.setItem('tradesOn', e.target.checked ? '1' : '0'); marks(); };
 $('clean').checked = clean;
 $('clean').onchange = e => { clean = e.target.checked; setPref('clean', clean); applyTheme(); };
 applyTheme();
