@@ -33,6 +33,9 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - **Editing:** select, drag a handle or the whole line, floating toolbar (colour, text, width, style, lock, duplicate, delete, "ปิด" = check Elliott rules on bar closes)
 - **นำเข้าเส้น:** paste a JSON array of drawings (`{tool, pts:[{t:'YYYY-MM-DD' (UTC day) or chart time, p}], color, text…}`); valid ones are added to the current coin and synced.
 - **Control from a script (`window.cc`):** for an agent driving the page in the owner's Chrome. `await cc.go('ETH-USD','4H')` switches coin/TF, `cc.draw([...])` adds drawings in the import format (ISO times like `2026-12-05T12:00:00Z` work for intraday points), `cc.view(from, to)` zooms to a time range, plus `cc.list()`, `cc.remove(i)`, `cc.clear()`, `cc.state()`.
+- **Timeframe per line:** a line drawn or imported on a timeframe saves `tf` (bar value, e.g. `4H`, `1Wutc`) and shows only there; lines without `tf` (older ones) show on every timeframe. **เส้น: กรอบนี้/ทุกกรอบ** in the header shows all; the floating toolbar's **เฉพาะ …/ทุกกรอบ** button pins or unpins a line. Import accepts `tf: '4H' | '1D' | '1W' | 'all'` per drawing (default: the current timeframe). Undo removes the last line you can see.
+- **คลีน theme** (default on, saved): EMA 50/200 only, no grid, smaller wave circles and labels, faint Fib levels.
+- **Off-bar points:** lightweight-charts 5.2.1 `logicalToCoordinate` returns 0 for a fractional index, so `timeToX` interpolates between whole bars. Before this, any point not on a bar of the current timeframe (a 4H point on 1W, a Saturday on 1W) was drawn at the left edge.
 - **Touch:** only the selected drawing drags; other lines are picked by a still tap, so pinch/pan starting on a line moves the chart. Hit-testing picks the nearest line (so a line inside a Fib can be tapped).
 - **Shortcuts:** Ctrl+C/V/D/Z, Delete, Esc, Alt+T/R/H/C/F/E/W/D (by `e.code`, so a Thai keyboard layout works)
 
