@@ -342,6 +342,7 @@ async function load() {
   if ($('sym').value === 'DXY' && !/^1[DW]/.test($('bar').value)) $('bar').value = '1Dutc'; // one fixing a day
   cur = { instId: $('sym').value.trim().toUpperCase(), bar: $('bar').value };
   ws?.close(); ws = null; clearInterval(ping);
+  rows = []; // so a scroll-back started now can't prepend the new symbol's bars onto the old ones
   $('status').textContent = 'กำลังโหลด…';
   try {
     const d = await latest(300);

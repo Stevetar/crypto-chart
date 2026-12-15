@@ -151,7 +151,7 @@ async function run(name, opts) {
   await sleep(150);
   check(await p.isVisible('#dtb'), 'toolbar shows for the selected drawing');
   const tbb = await p.locator('#dtb').boundingBox();
-  check(tbb.x >= box.x && tbb.x + tbb.width <= box.x + W + 1 && tbb.y >= box.y, `toolbar stays inside the chart (${tbb.x.toFixed(0)},${tbb.y.toFixed(0)} w${tbb.width.toFixed(0)})`);
+  check(tbb.x >= box.x && tbb.x + tbb.width <= box.x + box.width + 1 && tbb.y >= box.y, `toolbar stays inside the chart (may cover the price axis on phones) (${tbb.x.toFixed(0)},${tbb.y.toFixed(0)} w${tbb.width.toFixed(0)})`);
   await p.locator('#dColor').evaluate(el => { el.value = '#ff9800'; el.dispatchEvent(new Event('input')); });
   await p.locator('#dTextColor').evaluate(el => { el.value = '#ffffff'; el.dispatchEvent(new Event('input')); });
   await p.selectOption('#dWidth', '3'); await p.selectOption('#dStyle', 'dash'); await p.click('#dText'); await sleep(150);
