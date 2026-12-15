@@ -24,6 +24,7 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 **Data and indicators**
 - **Prices:** OKX USD index first (`BTC/ETH/SOL/XRP/DOGE-USD`, TF 1m–1W), live over WebSocket, reconnects and back-fills missed bars.
 - **Fallback:** if OKX is unreachable (Thai mobile networks block it), the page switches to Binance `XXXUSDT` on `data-api.binance.vision` / `data-stream.binance.vision`, and the status shows "(Binance …)".
+- **DXY:** computed in the page from ECB reference rates (`api.frankfurter.dev`, free, no key, CORS `*`) with ICE's formula (EUR .576, JPY .136, GBP .119, CAD .091, SEK .042, CHF .036). One fixing a day, so 1D/1W only (intraday is forced to 1D), open = previous close, no live socket. History from 1999. Values sit a little off ICE's close because ECB fixes at 14:15 CET.
 - **History:** scrolling left pages older bars; **ทั้งหมด** pages to the start on 1D. History before OKX's index (~2020) continues from Binance (2017+). CryptoCompare was removed because it now requires an API key.
 - **Indicators:** RSI 14 in its own pane (0–100 axis, 30/70); EMA 20/50/100/200; Log scale; OHLC legend; candle countdown under the price label.
 
@@ -53,7 +54,7 @@ node walkthrough.cjs $PWD/index.html $PWD/package/dist/lightweight-charts.standa
 ```
 - Playwright and Chromium come preinstalled in the cloud container. If an ESM `import` of playwright fails, use `createRequire`, as `test.mjs` does.
 - Tests set `window.FIREBASE_CONFIG = null` to run local-only. The sync test fakes Firebase across two browser contexts.
-- The cloud container's proxy blocks `github.io`, so the live page can't be opened from there; test against mocks. The environment allows `www.okx.com`, `data-api.binance.vision` and `min-api.cryptocompare.com` for real price data.
+- The cloud container's proxy blocks `github.io`, so the live page can't be opened from there; test against mocks. The environment allows `www.okx.com`, `data-api.binance.vision`, `api.frankfurter.dev` and `min-api.cryptocompare.com` for real price data.
 - After UI changes, look at walkthrough screenshots. Two traps were caught this way: `[hidden]` losing to `display:flex` (fixed by the global `[hidden]{display:none!important}`), and the toolbar eating taps.
 
 ## Conventions

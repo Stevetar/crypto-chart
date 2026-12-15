@@ -36,7 +36,7 @@
 <body>
 <header>
   <select id="sym" aria-label="Index">
-    <option>BTC-USD</option><option>ETH-USD</option><option>SOL-USD</option><option>XRP-USD</option><option>DOGE-USD</option>
+    <option>BTC-USD</option><option>ETH-USD</option><option>SOL-USD</option><option>XRP-USD</option><option>DOGE-USD</option><option>DXY</option>
   </select>
   <select id="bar" aria-label="Timeframe">
     <option>1m</option><option>5m</option><option>15m</option><option selected>1H</option>
@@ -81,7 +81,7 @@
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
 </div><div id="legend"><div id="ohlc"></div><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="cd" hidden></div></div>
-<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance)</footer>
+<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance) · DXY: คำนวณจากค่าเงินอ้างอิง ECB (Frankfurter)</footer>
 
 <script>
 // ponytail: lightweight-charts shows UTC only, so shift times to the browser's zone
@@ -309,16 +309,37 @@ async function bn(params) {
   if (!Array.isArray(j)) throw new Error(j.msg || 'Binance');
   return j.map(k => [String(k[0]), k[1], k[2], k[3], k[4]]); // oldest first, same row shape as OKX
 }
+// DXY: built from ECB reference rates (Frankfurter: free, no key, CORS) with ICE's formula. One fixing a day, so
+// daily/weekly bars only, open = previous close. ponytail: ECB fixes at 14:15 CET, so values differ slightly from ICE's close
+const isDxy = () => cur.instId === 'DXY';
+const DXYW = { EUR: .576, JPY: .136, GBP: .119, CAD: .091, SEK: .042, CHF: .036 };
+async function dxy(from, to = '') {
+  const r = await fetch(`https://api.frankfurter.dev/v1/${from}..${to}?from=USD&to=${Object.keys(DXYW)}`, { signal: AbortSignal.timeout(15000) });
+  const days = Object.entries((await r.json()).rates).sort(([a], [b]) => a < b ? -1 : 1), out = [];
+  let prev;
+  for (const [day, fx] of days) {
+    const c = 50.14348112 * Object.entries(DXYW).reduce((m, [k, w]) => m * fx[k] ** w, 1), o = prev ?? c;
+    let ts = Date.parse(day); prev = c;
+    if (cur.bar === '1Wutc') { // weeks start Monday, like OKX's 1Wutc
+      ts = monday(ts);
+      const w = out.at(-1); if (+w?.[0] === ts) { w[2] = Math.max(w[2], c); w[3] = Math.min(w[3], c); w[4] = c; continue; }
+    }
+    out.push([String(ts), o, Math.max(o, c), Math.min(o, c), c]);
+  }
+  return out;
+}
+const day = ms => new Date(ms).toISOString().slice(0, 10), monday = ms => ms - (new Date(ms).getUTCDay() + 6) % 7 * 864e5; // older weeks then join cleanly
 // both return oldest-first rows
-const latest = async limit => src === 'okx' ? (await api(isIndex() ? 'index-candles' : 'candles', q({ limit: Math.min(limit, isIndex() ? 100 : 300) }))).reverse() : bn({ limit });
+const latest = async limit => isDxy() ? dxy(day(monday(Date.now() - 400 * 864e5))) : src === 'okx' ? (await api(isIndex() ? 'index-candles' : 'candles', q({ limit: Math.min(limit, isIndex() ? 100 : 300) }))).reverse() : bn({ limit });
 let histBn = false; // OKX index history ends ~2020; older bars then come from Binance (2017+). CryptoCompare now needs an API key
-const older = async before => src === 'okx' && !histBn ? (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: before, limit: 100 }))).reverse() : bn({ endTime: before - 1, limit: 1000 });
+const older = async before => isDxy() ? (before > Date.parse('1999-01-05') ? dxy('1999-01-01', day(before - 864e5)) : []) : src === 'okx' && !histBn ? (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: before, limit: 100 }))).reverse() : bn({ endTime: before - 1, limit: 1000 });
 const unreachable = e => e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError'; // network-level failure, not an API error
 
-const show = () => $('status').textContent = `${cur.instId}${src === 'binance' ? ' (Binance ' + bnSym() + ')' : ''} · ${rows.length} แท่ง` + (done ? ' (ครบทั้งหมด)' : '');
+const show = () => $('status').textContent = `${cur.instId}${isDxy() ? ' (ECB)' : src === 'binance' ? ' (Binance ' + bnSym() + ')' : ''} · ${rows.length} แท่ง` + (done ? ' (ครบทั้งหมด)' : '');
 
 async function load() {
   const my = ++gen;
+  if ($('sym').value === 'DXY' && !/^1[DW]/.test($('bar').value)) $('bar').value = '1Dutc'; // one fixing a day
   cur = { instId: $('sym').value.trim().toUpperCase(), bar: $('bar').value };
   ws?.close(); ws = null; clearInterval(ping);
   $('status').textContent = 'กำลังโหลด…';
@@ -331,11 +352,11 @@ async function load() {
     loadDrawings();
     show();
   } catch (e) {
-    if (src === 'okx' && unreachable(e)) { src = 'binance'; return load(); } // OKX blocked on this network: switch for the rest of the visit
+    if (src === 'okx' && unreachable(e) && !isDxy()) { src = 'binance'; return load(); } // OKX blocked on this network: switch for the rest of the visit
     $('status').textContent = 'โหลดไม่ได้: ' + e.message;
     return;
   }
-  connect(my);
+  if (!isDxy()) connect(my); // no live feed: ECB publishes once a day
 }
 
 // Live candles. A dropped socket reconnects and back-fills the gap, keeping the history already loaded

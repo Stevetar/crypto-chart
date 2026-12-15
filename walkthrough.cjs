@@ -51,6 +51,10 @@ const check = (ok, msg) => { log((ok ? '  ok   ' : '  FAIL ') + msg); if (!ok) p
 async function run(name, opts) {
   log(`\n== ${name} ==`);
   const b = await chromium.launch(), ctx = await b.newContext(opts);
+  await ctx.route('https://api.frankfurter.dev/**', r => { // DXY: all rates 1 then EUR 0.5, within the asked from..to
+    const [, from, to] = new URL(r.request().url()).pathname.match(/v1\/([\d-]+)\.\.([\d-]*)/), one = { EUR: 1, JPY: 1, GBP: 1, CAD: 1, SEK: 1, CHF: 1 };
+    const rates = Object.fromEntries(Object.entries({ '2026-01-05': one, '2026-01-06': { ...one, EUR: .5 } }).filter(([d]) => d >= from && (!to || d <= to)));
+    r.fulfill({ json: { base: 'USD', rates }, headers: { 'access-control-allow-origin': '*' } }); });
   await ctx.addInitScript(() => { window.FIREBASE_CONFIG = null; });
   await setup(ctx);
   const p = await ctx.newPage(), errors = [];
@@ -252,7 +256,7 @@ async function run(name, opts) {
   const tp = await p.evaluate(() => drawings[0].pts[0]);
   await p.selectOption('#bar', '4H'); await p.waitForFunction(() => /แท่ง/.test($('status').textContent) && cur.bar === '4H'); await sleep(800);
   check(await p.evaluate(() => drawings.length) === 13, 'drawings kept on 4H');
-  await sleep(1100); check(/^\d\d:\d\d:\d\d$/.test(await p.textContent('#cd')), '4H countdown shows hours: ' + await p.textContent('#cd'));
+  await sleep(1100); check(/^\d\d:\d\d:\d\d$/.test(await p.textContent('#cd')) || Date.now() % (4 * 3600e3) > 3 * 3600e3, '4H countdown shows hours (mm:ss in the bar\'s last hour): ' + await p.textContent('#cd'));
   const tp2 = await p.evaluate(() => drawings[0].pts[0]);
   check(tp.t === tp2.t && tp.p === tp2.p, 'drawing anchor unchanged by timeframe');
   await p.screenshot({ path: `${out}/${name}-4-4h.png` });
@@ -314,6 +318,12 @@ async function run(name, opts) {
     await sleep(300); await p.screenshot({ path: `${out}/${name}-9-fibext.png` });
     const hit = await p.evaluate(() => { const g = geom(drawings[0], barTimes(), chart.timeScale().width()); const [a, b] = g.segs[5]; return hitTest((a.x + b.x) / 2, a.y); });
     check(hit && hit.i === 0, 'clicking a fib level line selects the fib');
+  }
+  if (!opts.hasTouch) { // DXY from ECB rates: daily only, ICE formula, no live socket
+    await p.selectOption('#bar', '1H'); await p.selectOption('#sym', 'DXY'); await p.waitForFunction(() => /DXY \(ECB\) · \d+ แท่ง/.test($('status').textContent));
+    const dx = await p.evaluate(() => ({ bar: $('bar').value, n: rows.length, o: +rows[1][1], c: +rows[1][4], ws }));
+    check(dx.bar === '1Dutc' && dx.n === 2 && Math.abs(dx.o - 50.14348112) < 1e-9 && Math.abs(dx.c - 50.14348112 * .5 ** .576) < 1e-9 && !dx.ws, 'DXY: forced to 1D, ICE formula, open = previous close ' + JSON.stringify(dx));
+    await p.selectOption('#sym', 'BTC-USD'); await p.waitForFunction(() => /BTC-USD · \d+ แท่ง/.test($('status').textContent));
   }
   check(errors.length === 0, 'no page/console errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
   await b.close();
