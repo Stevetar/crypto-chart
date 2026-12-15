@@ -633,25 +633,56 @@ function ewFit(P) { // P: alternating pivot prices. Returns { tool, n, err } for
   }
   return null;
 }
-let ewKey = '', ewBest = null;
+let ewKey = '', ewBest = null, ewAlt = null;
+// every alternating chain of n pivots that ends at the latest one, where each leg runs from the low to the high (or back) of
+// everything between its ends, so swings of different sizes can make one count (a big wave 2, a small sub-swing inside 3)
+function chains(pv, n, end = pv.length - 1) {
+  const out = [], go = c => {
+    if (c.length === n) return out.push(c.map(k => pv[k]));
+    const b = c[0], hb = b > 0 && pv[b].p > pv[b - 1].p; // b is a high (pivots alternate, so an odd step back is a low)
+    let lo = Infinity, hi = -Infinity; // of the pivots strictly between a and b
+    for (let a = b - 1; a >= 0 && b - a < 60; a--) {
+      const p = pv[a].p;
+      if ((b - a) % 2 && (hb ? hi < pv[b].p && lo > p : lo > pv[b].p && hi < p)) go([a, ...c]);
+      lo = Math.min(lo, p); hi = Math.max(hi, p);
+      if (hb ? hi >= pv[b].p : lo <= pv[b].p) break; // b is no longer the extreme of the leg
+    }
+  };
+  if (end >= 0) go([end]);
+  return out;
+}
+// a count starts at a clear turn: nothing beyond P0 since price was last beyond P1 (no wave 1 from a higher low of a bigger swing)
+function clean0([p0, p1]) {
+  const up = p1.p > p0.p;
+  for (let k = p0.i - 1; k >= 0; k--) { if (up ? +rows[k][2] > p1.p : +rows[k][3] < p1.p) return true; if (up ? +rows[k][3] < p0.p : +rows[k][2] > p0.p) return false; }
+  return true;
+}
+const EWNAME = (t, n) => ({ ew5: ['', '', '', '', 'จบคลื่น 3', 'คลื่น 5', 'Impulse'][n], ewdiag: 'Diagonal', ewtri: 'Triangle', ewabc: 'ABC', ewwxy: 'WXY' })[t];
 function ewAuto() {
   const on = $('ewOn').checked && rows.length > 30, key = on && `${cur.instId}${cur.bar}${rows.length}${rows[0][0]}${rows.at(-1)[2]}${rows.at(-1)[3]}`;
   if (key === ewKey) return ewBest;
-  ewKey = key; ewBest = null;
+  ewKey = key; ewBest = ewAlt = null;
   if (on) {
     const rng = rows.map(r => (r[2] - r[3]) / r[4]).sort((a, b) => a - b)[rows.length >> 1] || .01; // median bar range, %
     const lv = [3, 4.5, 6, 9, 13, 20].map(k => zigzag(rng * k)), legs = (pv, a, b) => pv.filter(p => p.i > a && p.i < b).length + 1;
-    for (const [j, pv] of lv.entries()) {
-      for (const n of [6, 5, 4]) {
-        const w = pv.slice(-n); if (w.length < n || rows.length - w[0].i < 20) continue; // too small to matter
-        const f = ewFit(w.map(p => p.p));
-        // W-X-Y vs A-B-C look alike at this size. At the first smaller size that splits a leg, a W and a Y of 3 legs each make it
-        // a double zigzag (the A of a zigzag splits into 5)
-        const sub = (a, b) => { for (let m = j - 1; m >= 0; m--) { const n = legs(lv[m], a, b); if (n > 1) return n; } return 1; };
-        if (f?.tool === 'ewabc' && sub(w[0].i, w[1].i) === 3 && sub(w[2].i, w[3].i) >= 3) f.tool = 'ewwxy';
-        if (f && f.err < .3 && (!ewBest || f.err < ewBest.err)) ewBest = { ...f, w }; // a loose fit shows nothing
-      }
+    // W-X-Y vs A-B-C look alike. At the largest size that splits a leg, a W and a Y of 3 legs each make it a double zigzag
+    // (the A of a zigzag splits into 5)
+    const sub = (a, b) => { for (let m = lv.length - 1; m >= 0; m--) { const n = legs(lv[m], a, b); if (n > 1) return n; } return 1; };
+    const found = [];
+    // counts end at the latest pivot of any size (a small last swing is noise to a bigger count), built from the finest pivots
+    const ends = [...new Set(lv.map(pv => lv[0].findIndex(p => p.i === pv.at(-1)?.i)).filter(k => k >= 0))];
+    for (const end of ends) for (const n of [6, 5, 4]) for (const w of chains(lv[0], n, end)) {
+      if (rows.length - w[0].i < 20 || !clean0(w)) continue; // too small to matter, or no clear start
+      // price since the last pivot: it must not have undone the whole last leg (stale count), nor reached wave 1 in waves 3-4
+      const e = w.at(-1), dn = e.p > w.at(-2).p, far = rows.slice(e.i + 1).reduce((m, r) => dn ? Math.min(m, +r[3]) : Math.max(m, +r[2]), e.p);
+      if (Math.abs(e.p - far) >= Math.abs(e.p - w.at(-2).p) || n === 4 && (dn ? far <= w[1].p : far >= w[1].p)) continue;
+      const f = ewFit(w.map(p => p.p));
+      if (f?.tool === 'ewabc' && sub(w[0].i, w[1].i) === 3 && sub(w[2].i, w[3].i) >= 3) f.tool = 'ewwxy';
+      if (f && f.err < .3) found.push({ ...f, w }); // a loose fit shows nothing
     }
+    found.sort((a, b) => a.err - b.err);
+    ewBest = found[0] || null;
+    ewAlt = found.find(f => f.w[0].i !== ewBest.w[0].i || f.tool !== ewBest.tool) || null; // the runner-up that starts elsewhere or reads differently
   }
   const el = $('ewAuto'); el.hidden = !on; el.style.opacity = ewBest ? 1 : .6;
   if (!ewBest) { el.textContent = 'EW อัตโนมัติ: ยังไม่มีการนับที่ผ่านกฎและเข้า Fibo ชัดพอ'; return null; }
@@ -660,10 +691,11 @@ function ewAuto() {
   const msg = w.length === 6 ? (tool === 'ew5' ? `Impulse ${up}ครบ 5 → มักปรับฐาน ABC ไปโซน ${f(P[5] - s * .382 * Math.abs(P[5] - P[0]))}–${f(P[5] - s * .618 * Math.abs(P[5] - P[0]))}`
       : tool === 'ewtri' ? `Triangle ABCDE ครบ → มักพุ่ง${s > 0 ? 'ลง' : 'ขึ้น'}ราวความกว้างขา A ≈ ${f(P[5] - s * L(1))} · นับผิดถ้าผ่าน ${f(P[5])}`
       : `${diagonalType(P)} ${up}ครบ 5 → มักกลับตัวแรงไปแถว ${f(P[0])}`)
-    : w.length === 5 ? `กำลังทำคลื่น 5 ${up} · เป้า 5=1 ≈ ${f(P[4] + s * L(1))} · นับผิดถ้าผ่าน ${f(P[1])}`
+    : w.length === 5 ? `กำลังทำคลื่น 5 ${up} · ${L(3) < L(1) ? `3 สั้นกว่า 1 → 5 ต้องไม่ยาวกว่า 3: ไม่เลย ${f(P[4] + s * L(3))}` : `เป้า 5=1 (%) ≈ ${f(P[4] * P[1] / P[0])}`} · นับผิดถ้าผ่าน ${f(P[1])}`
     : tool === 'ew5' ? `จบคลื่น 3 ${up}? · คลื่น 4 มักย่อถึง ${f(P[3] - s * .382 * L(3))} · ห้ามผ่าน ${f(P[1])}`
     : `${tool === 'ewwxy' ? 'WXY (double zigzag)' : 'ABC'} ${up}ครบ → ถ้ากลับผ่าน ${tool === 'ewwxy' ? 'X' : 'B'} (${f(P[2])}) ยืนยันจบปรับฐาน`;
-  el.textContent = `EW อัตโนมัติ: ${msg} · Fibo เข้า ${Math.round(Math.max(0, 1 - err / .5) * 100)}%`;
+  const pct = e => Math.round(Math.max(0, 1 - e / .5) * 100) + '%';
+  el.textContent = `EW อัตโนมัติ: ${msg} · Fibo เข้า ${pct(err)}` + (ewAlt ? ` · สำรอง: ${EWNAME(ewAlt.tool, ewAlt.w.length)} เริ่ม ${f(ewAlt.w[0].p)} (${pct(ewAlt.err)})` : '');
   return ewBest;
 }
 $('ewOn').checked = pref('ewOn', true);
