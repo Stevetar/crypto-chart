@@ -319,6 +319,12 @@ async function run(name, opts) {
     const hit = await p.evaluate(() => { const g = geom(drawings[0], barTimes(), chart.timeScale().width()); const [a, b] = g.segs[5]; return hitTest((a.x + b.x) / 2, a.y); });
     check(hit && hit.i === 0, 'clicking a fib level line selects the fib');
   }
+  // automatic Elliott count: rules and Fibo scoring on textbook waves, and one line in the legend
+  const ewt = await p.evaluate(() => [ewFit([100, 200, 138.2, 300, 238, 340])?.tool, ewFit([100, 200, 90, 300, 238, 340]), ewFit([100, 200, 150, 400, 180, 330]), // 2 below 0; 4 into 1
+    ewFit([100, 60, 85, 45])?.tool, ewFit([100, 60, 85, 70]), ewFit([100, 200, 138.2, 300, 238])?.tool, !$('ewAuto').hidden && /^EW อัตโนมัติ/.test($('ewAuto').textContent)]);
+  check(ewt[0] === 'ew5' && ewt[1] === null && ewt[2] === null && ewt[3] === 'ewabc' && ewt[4] === null && ewt[5] === 'ew5' && ewt[6], 'auto EW: impulse/ABC rules and legend ' + JSON.stringify(ewt));
+  await p.click('#ewOn'); await sleep(100);
+  check(await p.evaluate(() => $('ewAuto').hidden && !ewAuto()), 'auto EW turns off'); await p.click('#ewOn');
   if (!opts.hasTouch) { // DXY from ECB rates: daily only, ICE formula, no live socket
     await p.selectOption('#bar', '1H'); await p.selectOption('#sym', 'DXY'); await p.waitForFunction(() => /DXY \(ECB\) · \d+ แท่ง/.test($('status').textContent));
     const dx = await p.evaluate(() => ({ bar: $('bar').value, n: rows.length, o: +rows[1][1], c: +rows[1][4], ws }));

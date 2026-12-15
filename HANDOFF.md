@@ -41,6 +41,10 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - **Touch:** only the selected drawing drags; other lines are picked by a still tap, so pinch/pan starting on a line moves the chart. Hit-testing picks the nearest line (so a line inside a Fib can be tapped).
 - **Shortcuts:** Ctrl+C/V/D/Z, Delete, Esc, Alt+T/R/H/C/F/E/W/D (by `e.code`, so a Thai keyboard layout works)
 
+**Auto Elliott (EW box, on by default)**
+- Zigzag pivots at 6 sizes (3–20× the median bar range). Every window ending at the latest pivot is tried as an impulse (done, in wave 5, or just after wave 3), a diagonal, or an ABC where C passes A. Counts that break the hard rules or a truncated 5th are dropped. The rest are scored by log-distance to the usual Fibo ratios.
+- Only the best one is shown, and only if its fit is at least 40%: a dashed magenta line plus one legend line with the next step and the invalidation level. Otherwise the legend says nothing fits. It is never saved and never takes a tap.
+
 **Trades and sync**
 - **Trades:** import Excel/CSV, or link a Google Sheet. The link is polled every 30s; tabs `Journal`, `Crypto`, `Crypto(old)` are read through the gviz CSV endpoint and headers are guessed in Thai or English.
 - **Trade markers:** buy markers are green while still held and red once sold or the target is hit.

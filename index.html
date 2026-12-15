@@ -14,6 +14,7 @@
   #legend { position: absolute; left: 8px; right: 90px; top: 6px; z-index: 3; font-size: 12px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; }
   #ohlc { font-variant-numeric: tabular-nums; }
   #emaKey { display: flex; gap: 8px; }
+  #ewAuto { color: #e040fb; }
   #draw { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; }
   #dtb { position: absolute; z-index: 5; display: flex; gap: 2px; align-items: center; padding: 4px; background: #1e222d; border: 1px solid #363a45; border-radius: 6px; box-shadow: 0 2px 8px #0008; }
   #dtb > * { height: 30px; min-width: 30px; padding: 0 6px; font-size: 13px; }
@@ -48,6 +49,7 @@
   <label><input id="emaOn" type="checkbox" checked> EMA</label>
   <label title="ธีมคลีน: EMA เหลือ 50/200 ไม่มีตาราง ป้ายและเส้นช่วยเล็กและจางลง"><input id="clean" type="checkbox" checked> คลีน</label>
   <label title="โชว์หรือซ่อนลูกศรซื้อขายจากชีต"><input id="tradesOn" type="checkbox" checked> ซื้อขาย</label>
+  <label title="นับคลื่น Elliott อัตโนมัติ: เลือกการนับที่ผ่านกฎและเข้าสัดส่วน Fibo ที่สุด 1 ชุด (เส้นประม่วง ไม่บันทึก)"><input id="ewOn" type="checkbox" checked> EW</label>
   <button id="imp" type="button">นำเข้าเทรด</button>
   <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
   <button id="sheet" type="button">ชีท</button>
@@ -80,7 +82,7 @@
   <button id="dCopy" type="button" title="ทำซ้ำ (Ctrl+D)" aria-label="ทำซ้ำ">⧉</button>
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
-</div><div id="legend"><div id="ohlc"></div><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="cd" hidden></div></div>
+</div><div id="legend"><div id="ohlc"></div><div id="ewAuto" hidden></div><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="cd" hidden></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance) · DXY: คำนวณจากค่าเงินอ้างอิง ECB (Frankfurter)</footer>
 
 <script>
@@ -596,6 +598,67 @@ function showCountdown() {
   el.style.top = (y + 9) + 'px'; // the price label is ~18px tall, centred on y
 }
 setInterval(showCountdown, 1000);
+// ---- automatic Elliott count: zigzag pivots at several sizes, then the one count that passes the rules and sits closest
+// to the usual Fibonacci ratios, ending at the latest pivot. One dashed line + one legend line, never saved.
+// ponytail: only impulse (done, or in wave 3/4), diagonal and ABC; add triangles / combinations if it proves useful
+function zigzag(dev) { // alternating pivots [{ i, p }]; the last one is the running extreme, not yet confirmed
+  const out = []; let dir = 0, hi = { i: 0, p: +rows[0][2] }, lo = { i: 0, p: +rows[0][3] }, ext;
+  rows.forEach((r, i) => {
+    const h = +r[2], l = +r[3];
+    if (!dir) {
+      if (h > hi.p) hi = { i, p: h }; if (l < lo.p) lo = { i, p: l };
+      if (lo.i < hi.i && hi.p >= lo.p * (1 + dev)) { out.push(lo); dir = 1; ext = hi; }
+      else if (hi.i < lo.i && lo.p <= hi.p * (1 - dev)) { out.push(hi); dir = -1; ext = lo; }
+    } else if (dir > 0) { if (h >= ext.p) ext = { i, p: h }; else if (l <= ext.p * (1 - dev)) { out.push(ext); dir = -1; ext = { i, p: l }; } }
+    else if (l <= ext.p) ext = { i, p: l }; else if (h >= ext.p * (1 + dev)) { out.push(ext); dir = 1; ext = { i, p: h }; }
+  });
+  return dir ? [...out, ext] : [];
+}
+const fibErr = (x, t) => Math.min(...t.map(v => Math.abs(Math.log(x / v))));
+function ewFit(P) { // P: alternating pivot prices. Returns { tool, n, err } for the best reading of all of P, or null
+  const s = P[1] > P[0] ? 1 : -1, L = i => Math.abs(P[i] - P[i - 1]), R = [.382, .5, .618, .786];
+  if (P.length === 6) {
+    const ok5 = !elliottIssues(P).length, okD = !diagonalIssues(P).length && (P[4] - P[1]) * s <= 0;
+    if (!ok5 && !okD || (P[5] - P[3]) * s <= 0) return null; // no truncated 5th: too rare to guess
+    return { tool: ok5 ? 'ew5' : 'ewdiag', err: (fibErr(L(2) / L(1), R) + (ok5 ? fibErr(L(3) / L(1), [1.618, 2.618, 1]) : 0) + fibErr(L(4) / L(3), [.236, .382, .5, .618]) + fibErr(L(5) / L(1), [.618, 1, 1.618])) / (ok5 ? 4 : 3) };
+  }
+  if ((P[2] - P[0]) * s <= 0) return null; // 2 (or B) beyond the start
+  if (P.length === 5) return (P[4] - P[1]) * s > 0 && L(3) > L(1) * .618 ? { tool: 'ew5', err: (fibErr(L(2) / L(1), R) + fibErr(L(3) / L(1), [1.618, 2.618, 1]) + fibErr(L(4) / L(3), [.236, .382, .5])) / 3 + .03 } : null;
+  if (P.length === 4) { // wave 3 just ended, or a finished A-B-C (C beyond A's end)
+    const imp = L(3) > L(1) ? fibErr(L(2) / L(1), R) / 2 + fibErr(L(3) / L(1), [1.618, 2.618]) / 2 + .03 : 9, abc = (P[3] - P[1]) * s > 0 ? (fibErr(L(2) / L(1), R) + fibErr(L(3) / L(1), [.618, 1, 1.618])) / 2 + .05 : 9; // C must pass A's end; fewer ratios, so a small handicap
+    return Math.min(imp, abc) > 8 ? null : imp < abc ? { tool: 'ew5', err: imp } : { tool: 'ewabc', err: abc };
+  }
+  return null;
+}
+let ewKey = '', ewBest = null;
+function ewAuto() {
+  const on = $('ewOn').checked && rows.length > 30, key = on && `${cur.instId}${cur.bar}${rows.length}${rows[0][0]}${rows.at(-1)[2]}${rows.at(-1)[3]}`;
+  if (key === ewKey) return ewBest;
+  ewKey = key; ewBest = null;
+  if (on) {
+    const rng = rows.map(r => (r[2] - r[3]) / r[4]).sort((a, b) => a - b)[rows.length >> 1] || .01; // median bar range, %
+    for (const k of [3, 4.5, 6, 9, 13, 20]) {
+      const pv = zigzag(rng * k);
+      for (const n of [6, 5, 4]) {
+        const w = pv.slice(-n); if (w.length < n || rows.length - w[0].i < 20) continue; // too small to matter
+        const f = ewFit(w.map(p => p.p)); if (f && f.err < .3 && (!ewBest || f.err < ewBest.err)) ewBest = { ...f, w }; // a loose fit shows nothing
+      }
+    }
+  }
+  const el = $('ewAuto'); el.hidden = !on; el.style.opacity = ewBest ? 1 : .6;
+  if (!ewBest) { el.textContent = 'EW อัตโนมัติ: ยังไม่มีการนับที่ผ่านกฎและเข้า Fibo ชัดพอ'; return null; }
+  const { tool, w, err } = ewBest, P = w.map(p => p.p), s = P[1] > P[0] ? 1 : -1, up = s > 0 ? 'ขาขึ้น' : 'ขาลง', L = i => Math.abs(P[i] - P[i - 1]);
+  const f = v => v.toLocaleString(undefined, { maximumFractionDigits: v < 1 ? 5 : v < 10 ? 4 : v < 1000 ? 2 : 0 });
+  const msg = w.length === 6 ? (tool === 'ew5' ? `Impulse ${up}ครบ 5 → มักปรับฐาน ABC ไปโซน ${f(P[5] - s * .382 * Math.abs(P[5] - P[0]))}–${f(P[5] - s * .618 * Math.abs(P[5] - P[0]))}`
+      : `${diagonalType(P)} ${up}ครบ 5 → มักกลับตัวแรงไปแถว ${f(P[0])}`)
+    : w.length === 5 ? `กำลังทำคลื่น 5 ${up} · เป้า 5=1 ≈ ${f(P[4] + s * L(1))} · นับผิดถ้าผ่าน ${f(P[1])}`
+    : tool === 'ew5' ? `จบคลื่น 3 ${up}? · คลื่น 4 มักย่อถึง ${f(P[3] - s * .382 * L(3))} · ห้ามผ่าน ${f(P[1])}`
+    : `ABC ${up}ครบ → ถ้ากลับผ่าน B (${f(P[2])}) ยืนยันจบปรับฐาน`;
+  el.textContent = `EW อัตโนมัติ: ${msg} · Fibo เข้า ${Math.round(Math.max(0, 1 - err / .5) * 100)}%`;
+  return ewBest;
+}
+$('ewOn').checked = pref('ewOn', true);
+$('ewOn').onchange = e => { setPref('ewOn', e.target.checked); redraw(); };
 function paint() {
   const w = chart.timeScale().width(), h = chart.panes()[0].getHeight(), dpr = devicePixelRatio || 1; // price pane only, RSI pane below
   $('rsiVal').style.top = (h + 6) + 'px'; // RSI value label sits at the top of the RSI pane
@@ -609,6 +672,8 @@ function paint() {
   if (pending) list.push({ tool: pending.tool, pts: hover ? [...pending.pts, hover] : pending.pts, picked: true });
   let box = null;
   list.forEach((d, i) => { if (i < drawings.length && !shown(d)) return; const ge = geom(d, T, w); if (!ge) return; shape(g, d, ge, w); if (i === sel) box = ge.q; });
+  const ew = ewAuto(); // drawn under nothing selectable, so it never steals a tap
+  if (ew) { const d = { tool: ew.tool, pts: ew.w.map(p => ({ t: toCandle(rows[p.i]).time, p: p.p })), color: '#e040fb', style: 'dash', width: 1.2 }, ge = geom(d, T, w); if (ge) shape(g, d, ge, w); }
   placeToolbar(box, w);
   showCountdown();
 }
