@@ -42,7 +42,7 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - **Shortcuts:** Ctrl+C/V/D/Z, Delete, Esc, Alt+T/R/H/C/F/E/W/D (by `e.code`, so a Thai keyboard layout works)
 
 **Auto Elliott (EW box, on by default)**
-- Zigzag pivots at 6 sizes (3–20× the median bar range). Every window ending at the latest pivot is tried as an impulse (done, in wave 5, or just after wave 3), a diagonal, or an ABC where C passes A. Counts that break the hard rules or a truncated 5th are dropped. The rest are scored by log-distance to the usual Fibo ratios.
+- Zigzag pivots at 6 sizes (3–20× the median bar range). Every window ending at the latest pivot is tried as an impulse (done, in wave 5, or just after wave 3), a diagonal, a contracting triangle (each leg shorter, C/D/E inside A/B/C), or an ABC where C passes A. An ABC becomes W-X-Y when, at the first smaller size that splits its legs, W has 3 legs and Y has 3 or more (the A of a zigzag splits into 5). Counts that break the hard rules or a truncated 5th are dropped. The rest are scored by log-distance to the usual Fibo ratios.
 - Only the best one is shown, and only if its fit is at least 40%: a dashed magenta line plus one legend line with the next step and the invalidation level. Otherwise the legend says nothing fits. It is never saved and never takes a tap.
 
 **Trades and sync**

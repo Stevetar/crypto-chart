@@ -321,10 +321,20 @@ async function run(name, opts) {
   }
   // automatic Elliott count: rules and Fibo scoring on textbook waves, and one line in the legend
   const ewt = await p.evaluate(() => [ewFit([100, 200, 138.2, 300, 238, 340])?.tool, ewFit([100, 200, 90, 300, 238, 340]), ewFit([100, 200, 150, 400, 180, 330]), // 2 below 0; 4 into 1
-    ewFit([100, 60, 85, 45])?.tool, ewFit([100, 60, 85, 70]), ewFit([100, 200, 138.2, 300, 238])?.tool, !$('ewAuto').hidden && /^EW อัตโนมัติ/.test($('ewAuto').textContent)]);
-  check(ewt[0] === 'ew5' && ewt[1] === null && ewt[2] === null && ewt[3] === 'ewabc' && ewt[4] === null && ewt[5] === 'ew5' && ewt[6], 'auto EW: impulse/ABC rules and legend ' + JSON.stringify(ewt));
+    ewFit([100, 60, 85, 45])?.tool, ewFit([100, 60, 85, 70]), ewFit([100, 200, 138.2, 300, 238])?.tool, ewFit([100, 60, 85, 69.5, 79.2, 73.3])?.tool, ewFit([100, 60, 85, 55, 79.2, 73.3])?.tool, !$('ewAuto').hidden && /^EW อัตโนมัติ/.test($('ewAuto').textContent)]);
+  check(ewt[0] === 'ew5' && ewt[1] === null && ewt[2] === null && ewt[3] === 'ewabc' && ewt[4] === null && ewt[5] === 'ew5' && ewt[6] === 'ewtri' && ewt[7] !== 'ewtri' && ewt[8], 'auto EW: impulse/ABC rules and legend ' + JSON.stringify(ewt));
   await p.click('#ewOn'); await sleep(100);
   check(await p.evaluate(() => $('ewAuto').hidden && !ewAuto()), 'auto EW turns off'); await p.click('#ewOn');
+  if (!opts.hasTouch) { // W-X-Y: W and Y each split into 3 legs one size down
+    const wxy = await p.evaluate(() => { const piv = [100, 75, 87.5, 60, 80, 60, 70, 40], keep = rows; rows = [];
+      piv.slice(1).forEach((b, k) => { const a = piv[k]; for (let s = 1; s <= 10; s++) { const c = a + (b - a) * s / 10, o = rows.length ? +rows.at(-1)[4] : a; rows.push([String(Date.UTC(2026, 0, 1) + rows.length * 864e5), o, Math.max(o, c), Math.min(o, c), c]); } });
+      ewKey = ''; const r = ewAuto(); rows = keep; ewKey = ''; return r && [r.tool, r.w.map(q => q.p).join()]; });
+    check(wxy && wxy[0] === 'ewwxy' && wxy[1] === '100,60,80,40', 'auto EW reads a double zigzag as W-X-Y ' + JSON.stringify(wxy));
+    const zz = await p.evaluate(() => { const piv = [100, 80, 90, 64, 72, 50, 75, 55, 65, 25], keep = rows; rows = [];
+      piv.slice(1).forEach((b, k) => { const a = piv[k]; for (let s = 1; s <= 10; s++) { const c = a + (b - a) * s / 10, o = rows.length ? +rows.at(-1)[4] : a; rows.push([String(Date.UTC(2026, 0, 1) + rows.length * 864e5), o, Math.max(o, c), Math.min(o, c), c]); } });
+      ewKey = ''; const r = ewAuto(); rows = keep; ewKey = ''; return r && [r.tool, r.w.map(q => q.p).join()]; });
+    check(zz && zz[0] === 'ewabc', 'auto EW keeps a zigzag whose A splits into 5 as A-B-C ' + JSON.stringify(zz));
+  }
   if (!opts.hasTouch) { // DXY from ECB rates: daily only, ICE formula, no live socket
     await p.selectOption('#bar', '1H'); await p.selectOption('#sym', 'DXY'); await p.waitForFunction(() => /DXY \(ECB\) · \d+ แท่ง/.test($('status').textContent));
     const dx = await p.evaluate(() => ({ bar: $('bar').value, n: rows.length, o: +rows[1][1], c: +rows[1][4], ws }));

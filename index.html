@@ -600,7 +600,7 @@ function showCountdown() {
 setInterval(showCountdown, 1000);
 // ---- automatic Elliott count: zigzag pivots at several sizes, then the one count that passes the rules and sits closest
 // to the usual Fibonacci ratios, ending at the latest pivot. One dashed line + one legend line, never saved.
-// ponytail: only impulse (done, or in wave 3/4), diagonal and ABC; add triangles / combinations if it proves useful
+// ponytail: impulse (done, or in wave 3/4), diagonal, contracting triangle, ABC and WXY; no expanding triangles or WXYXZ yet
 function zigzag(dev) { // alternating pivots [{ i, p }]; the last one is the running extreme, not yet confirmed
   const out = []; let dir = 0, hi = { i: 0, p: +rows[0][2] }, lo = { i: 0, p: +rows[0][3] }, ext;
   rows.forEach((r, i) => {
@@ -618,8 +618,11 @@ const fibErr = (x, t) => Math.min(...t.map(v => Math.abs(Math.log(x / v))));
 function ewFit(P) { // P: alternating pivot prices. Returns { tool, n, err } for the best reading of all of P, or null
   const s = P[1] > P[0] ? 1 : -1, L = i => Math.abs(P[i] - P[i - 1]), R = [.382, .5, .618, .786];
   if (P.length === 6) {
+    // contracting triangle A-B-C-D-E: C inside A's end, D inside B's, E inside C's, every leg shorter than the one before
+    const tri = (P[3] - P[1]) * s < 0 && (P[4] - P[2]) * s > 0 && (P[5] - P[3]) * s < 0 && [2, 3, 4, 5].every(i => L(i) < L(i - 1))
+      ? [2, 3, 4, 5].reduce((e, i) => e + fibErr(L(i) / L(i - 1), [.618, .786]), 0) / 4 : 9;
     const ok5 = !elliottIssues(P).length, okD = !diagonalIssues(P).length && (P[4] - P[1]) * s <= 0;
-    if (!ok5 && !okD || (P[5] - P[3]) * s <= 0) return null; // no truncated 5th: too rare to guess
+    if (!ok5 && !okD || (P[5] - P[3]) * s <= 0) return tri < 9 ? { tool: 'ewtri', err: tri } : null; // no truncated 5th: too rare to guess
     return { tool: ok5 ? 'ew5' : 'ewdiag', err: (fibErr(L(2) / L(1), R) + (ok5 ? fibErr(L(3) / L(1), [1.618, 2.618, 1]) : 0) + fibErr(L(4) / L(3), [.236, .382, .5, .618]) + fibErr(L(5) / L(1), [.618, 1, 1.618])) / (ok5 ? 4 : 3) };
   }
   if ((P[2] - P[0]) * s <= 0) return null; // 2 (or B) beyond the start
@@ -637,11 +640,16 @@ function ewAuto() {
   ewKey = key; ewBest = null;
   if (on) {
     const rng = rows.map(r => (r[2] - r[3]) / r[4]).sort((a, b) => a - b)[rows.length >> 1] || .01; // median bar range, %
-    for (const k of [3, 4.5, 6, 9, 13, 20]) {
-      const pv = zigzag(rng * k);
+    const lv = [3, 4.5, 6, 9, 13, 20].map(k => zigzag(rng * k)), legs = (pv, a, b) => pv.filter(p => p.i > a && p.i < b).length + 1;
+    for (const [j, pv] of lv.entries()) {
       for (const n of [6, 5, 4]) {
         const w = pv.slice(-n); if (w.length < n || rows.length - w[0].i < 20) continue; // too small to matter
-        const f = ewFit(w.map(p => p.p)); if (f && f.err < .3 && (!ewBest || f.err < ewBest.err)) ewBest = { ...f, w }; // a loose fit shows nothing
+        const f = ewFit(w.map(p => p.p));
+        // W-X-Y vs A-B-C look alike at this size. At the first smaller size that splits a leg, a W and a Y of 3 legs each make it
+        // a double zigzag (the A of a zigzag splits into 5)
+        const sub = (a, b) => { for (let m = j - 1; m >= 0; m--) { const n = legs(lv[m], a, b); if (n > 1) return n; } return 1; };
+        if (f?.tool === 'ewabc' && sub(w[0].i, w[1].i) === 3 && sub(w[2].i, w[3].i) >= 3) f.tool = 'ewwxy';
+        if (f && f.err < .3 && (!ewBest || f.err < ewBest.err)) ewBest = { ...f, w }; // a loose fit shows nothing
       }
     }
   }
@@ -650,10 +658,11 @@ function ewAuto() {
   const { tool, w, err } = ewBest, P = w.map(p => p.p), s = P[1] > P[0] ? 1 : -1, up = s > 0 ? 'ขาขึ้น' : 'ขาลง', L = i => Math.abs(P[i] - P[i - 1]);
   const f = v => v.toLocaleString(undefined, { maximumFractionDigits: v < 1 ? 5 : v < 10 ? 4 : v < 1000 ? 2 : 0 });
   const msg = w.length === 6 ? (tool === 'ew5' ? `Impulse ${up}ครบ 5 → มักปรับฐาน ABC ไปโซน ${f(P[5] - s * .382 * Math.abs(P[5] - P[0]))}–${f(P[5] - s * .618 * Math.abs(P[5] - P[0]))}`
+      : tool === 'ewtri' ? `Triangle ABCDE ครบ → มักพุ่ง${s > 0 ? 'ลง' : 'ขึ้น'}ราวความกว้างขา A ≈ ${f(P[5] - s * L(1))} · นับผิดถ้าผ่าน ${f(P[5])}`
       : `${diagonalType(P)} ${up}ครบ 5 → มักกลับตัวแรงไปแถว ${f(P[0])}`)
     : w.length === 5 ? `กำลังทำคลื่น 5 ${up} · เป้า 5=1 ≈ ${f(P[4] + s * L(1))} · นับผิดถ้าผ่าน ${f(P[1])}`
     : tool === 'ew5' ? `จบคลื่น 3 ${up}? · คลื่น 4 มักย่อถึง ${f(P[3] - s * .382 * L(3))} · ห้ามผ่าน ${f(P[1])}`
-    : `ABC ${up}ครบ → ถ้ากลับผ่าน B (${f(P[2])}) ยืนยันจบปรับฐาน`;
+    : `${tool === 'ewwxy' ? 'WXY (double zigzag)' : 'ABC'} ${up}ครบ → ถ้ากลับผ่าน ${tool === 'ewwxy' ? 'X' : 'B'} (${f(P[2])}) ยืนยันจบปรับฐาน`;
   el.textContent = `EW อัตโนมัติ: ${msg} · Fibo เข้า ${Math.round(Math.max(0, 1 - err / .5) * 100)}%`;
   return ewBest;
 }
