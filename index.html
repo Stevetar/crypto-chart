@@ -22,12 +22,14 @@
   #dtb .on { background: #2962ff; }
   #draw.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
   .tools { display: flex; gap: 4px; align-items: center; min-width: 0; }
-  .tools button { white-space: nowrap; }
+  header label, header button { white-space: nowrap; }
   #tool { min-width: 0; flex: 1 1 auto; }
   #status, #sheetStatus { font-size: 12px; }
-  @media (min-width: 900px) { #status { margin-left: auto; } header { flex-wrap: nowrap; } }
+  @media (min-width: 900px) { #status { margin-left: auto; } }
   #cd { position: absolute; z-index: 3; pointer-events: none; font: 11px/16px system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #fff; text-align: center; border-radius: 0 0 2px 2px; }
-  #rsiVal { position: absolute; left: 8px; top: 76%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
+  #rsiVal, #macdVal { position: absolute; left: 8px; top: 76%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
+  #macdVal { color: #4fc3f7; }
+  #magnet.on { background: #2962ff; }
   #status, #sheetStatus { opacity: .7; }
   footer { padding: 4px 8px; font-size: 11px; opacity: .5; }
   a { color: inherit; }
@@ -46,6 +48,7 @@
   <button id="all" type="button">ทั้งหมด</button>
   <label><input id="log" type="checkbox"> Log</label>
   <label><input id="rsiOn" type="checkbox" checked> RSI</label>
+  <label title="MACD 12, 26, 9: ดูโมเมนตัมคลื่น 3 และ divergence ของคลื่น 5"><input id="macdOn" type="checkbox"> MACD</label>
   <label><input id="emaOn" type="checkbox" checked> EMA</label>
   <label title="ธีมคลีน: EMA เหลือ 50/200 ไม่มีตาราง ป้ายและเส้นช่วยเล็กและจางลง"><input id="clean" type="checkbox" checked> คลีน</label>
   <label title="โชว์หรือซ่อนลูกศรซื้อขายจากชีต"><input id="tradesOn" type="checkbox" checked> ซื้อขาย</label>
@@ -60,9 +63,11 @@
       <optgroup label="Trend"><option value="trend">Trend line</option><option value="ray">Ray</option><option value="hline">เส้นแนวนอน</option><option value="channel">Parallel channel</option></optgroup>
       <optgroup label="Fibonacci"><option value="fib">Fib Retracement</option><option value="fibext">Fib Extension (Trend-Based)</option></optgroup>
       <optgroup label="วัดระยะ"><option value="prange">ช่วงราคา</option><option value="drange">ช่วงเวลา</option><option value="dprange">ช่วงราคา + เวลา</option></optgroup>
+      <optgroup label="วางแผนเทรด"><option value="pos">Long / Short (เข้า → SL → TP)</option></optgroup>
       <optgroup label="Elliott Wave"><option value="ew5">Impulse (12345)</option><option value="ewdiag">Diagonal (12345)</option><option value="ewabc">Correction (ABC)</option><option value="ewtri">Triangle (ABCDE)</option><option value="ewwxy">Double Combo (WXY)</option><option value="ewwxyxz">Triple Combo (WXYXZ)</option></optgroup>
     </select>
     <button id="undo" type="button" title="ย้อนเส้นล่าสุด (Ctrl+Z)" aria-label="ย้อนเส้นล่าสุด">↶</button>
+    <button id="magnet" type="button" title="แม่เหล็ก: จุดที่วาดหรือลากจะเกาะ O/H/L/C ของแท่งใกล้นิ้ว" aria-label="แม่เหล็ก" aria-pressed="false">🧲</button>
     <button id="clear" type="button" title="ลบเส้นที่เลือก (Delete) หรือทั้งหมด">ลบเส้น</button>
     <button id="impDraw" type="button" title="วางชุดเส้น (JSON) ลงกราฟเหรียญนี้">นำเข้าเส้น</button>
     <button id="tfAll" type="button" title="เส้นที่ผูกกับกรอบเวลา: โชว์เฉพาะกรอบที่วาด หรือโชว์ทุกกรอบ">เส้น: กรอบนี้</button>
@@ -82,7 +87,7 @@
   <button id="dCopy" type="button" title="ทำซ้ำ (Ctrl+D)" aria-label="ทำซ้ำ">⧉</button>
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
-</div><div id="legend"><div id="ohlc"></div><div id="ewAuto" hidden></div><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="cd" hidden></div></div>
+</div><div id="legend"><div id="ohlc"></div><div id="ewAuto" hidden></div><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="macdVal"></div><div id="cd" hidden></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance) · DXY: คำนวณจากค่าเงินอ้างอิง ECB (Frankfurter)</footer>
 
 <script>
@@ -99,22 +104,25 @@ const chart = LightweightCharts.createChart(document.getElementById('chart'), {
 const LC = LightweightCharts;
 const series = chart.addSeries(LC.CandlestickSeries);
 const markersApi = LC.createSeriesMarkers(series, []);
-// RSI in its own pane with its own 0-100 axis, like TradingView. The checkbox adds / removes the whole pane
-let rsiLine = null;
-function layout(on) {
-  if (on && !rsiLine) {
-    rsiLine = chart.addSeries(LC.LineSeries, { color: '#b388ff', lineWidth: 1, priceLineVisible: false, lastValueVisible: true,
-      autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }, 1); // fixed 0-100 so 30/70 always show
+// RSI (own 0-100 axis) and MACD in panes of their own, like TradingView. Rebuilt whole on a toggle, so the order never mixes up
+let rsiLine = null, macdS = null;
+function layout(rsiOn, macdOn) {
+  [rsiLine, ...(macdS || [])].forEach(x => x && chart.removeSeries(x)); rsiLine = macdS = null;
+  while (chart.panes().length > 1) chart.removePane(1);
+  const line = (color, pane, extra) => chart.addSeries(LC.LineSeries, { color, lineWidth: 1, priceLineVisible: false, ...extra }, pane);
+  if (rsiOn) {
+    rsiLine = line('#b388ff', 1, { autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }); // fixed 0-100 so 30/70 always show
     rsiLine.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.06 } }); // default 20% headroom showed '125' on a 0-100 axis
     [70, 30].forEach(price => rsiLine.createPriceLine({ price, color: '#787b86', lineStyle: 2, lineWidth: 1, axisLabelVisible: true }));
-    const [p0, p1] = chart.panes(); p0.setStretchFactor(3); p1.setStretchFactor(1); // RSI takes a quarter
-  } else if (!on && rsiLine) {
-    chart.removeSeries(rsiLine); rsiLine = null;
-    if (chart.panes().length > 1) chart.removePane(1);
   }
-  document.getElementById('rsiVal').hidden = !on;
+  if (macdOn) {
+    const pane = rsiOn ? 2 : 1;
+    macdS = [chart.addSeries(LC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane), line('#4fc3f7', pane), line('#ff9800', pane, { lastValueVisible: false })];
+  }
+  chart.panes().forEach((p, k) => p.setStretchFactor(k ? 1 : 3)); // the price keeps 3 parts to each indicator's 1
+  document.getElementById('rsiVal').hidden = !rsiOn; document.getElementById('macdVal').hidden = !macdOn;
 }
-layout(true);
+layout(true, false);
 
 // Wilder's RSI, same as TradingView's ta.rsi. Returns a sparse array aligned to closes (first n are empty)
 function rsi(closes, n = 14) {
@@ -143,10 +151,21 @@ function ema(closes, n) {
 const emaData = n => { const v = ema(rows.map(r => +r[4]), n); return rows.flatMap((r, i) => v[i] == null ? [] : [{ time: toCandle(r).time, value: v[i] }]); };
 const drawEma = live => emaLines.forEach((l, i) => { const d = emaData(EMAS[i][0]); live ? d.length && l.update(d.at(-1)) : l.setData(d); }); // ponytail: full recompute per tick, fine below ~50k bars
 
+// MACD 12, 26, 9 like TradingView: [histogram, MACD, signal], each { time, value }
+function macdData() {
+  const c = rows.map(r => +r[4]), a = ema(c, 12), b = ema(c, 26), m = c.map((_, i) => a[i] - b[i]).slice(25), sg = ema(m, 9), out = [[], [], []];
+  m.forEach((v, k) => {
+    const { time } = toCandle(rows[k + 25]); out[1].push({ time, value: v });
+    if (sg[k] != null) { out[2].push({ time, value: sg[k] }); out[0].push({ time, value: v - sg[k], color: v >= sg[k] ? '#26a69a88' : '#ef535088' }); }
+  });
+  return out;
+}
+const showMacd = (m, sg) => $('macdVal').textContent = m == null ? '' : 'MACD 12 26 9  ' + [m, sg].filter(v => v != null).map(v => v.toFixed(precision().precision)).join('  ');
+const drawMacd = live => { if (!macdS) return; const d = macdData(); macdS.forEach((x, i) => live ? d[i].length && x.update(d[i].at(-1)) : x.setData(d[i])); showMacd(d[1].at(-1)?.value, d[2].at(-1)?.value); };
 const showRsi = v => $('rsiVal').textContent = v == null ? '' : 'RSI 14  ' + v.toFixed(2);
 // 2 decimals hides DOGE/XRP moves: pick precision from the latest price
 const precision = () => { const p = +rows.at(-1)?.[4] || 1; const n = p < 1 ? 5 : p < 10 ? 4 : 2; return { type: 'price', precision: n, minMove: 10 ** -n }; };
-const draw = () => { const pf = precision(); [series, ...emaLines].forEach(x => x.applyOptions({ priceFormat: pf })); series.setData(rows.map(toCandle)); drawEma(); if (rsiLine) { const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); } showOhlc(); marks(); redraw(); };
+const draw = () => { const pf = precision(); [series, ...emaLines, ...(macdS || [])].forEach(x => x.applyOptions({ priceFormat: pf })); series.setData(rows.map(toCandle)); drawEma(); if (rsiLine) { const d = rsiData(); rsiLine.setData(d); showRsi(d.at(-1)?.value); } drawMacd(); showOhlc(); marks(); redraw(); };
 
 // ---- my trades from Excel/CSV, drawn as buy/sell arrows ----
 let trades = [];
@@ -276,7 +295,7 @@ async function pullSheet() {
   sheetTimer = setTimeout(pullSheet, 30000);
 }
 // hovered / touched bar's RSI, falling back to the latest
-chart.subscribeCrosshairMove(p => { if (rsiLine) showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value); showOhlc(p.seriesData?.get(series)); redraw(); });
+chart.subscribeCrosshairMove(p => { if (macdS) showMacd(...macdS.slice(1).map(x => p.seriesData?.get(x)?.value ?? x.data().at(-1)?.value)); if (rsiLine) showRsi(p.seriesData?.get(rsiLine)?.value ?? rsiLine.data().at(-1)?.value); showOhlc(p.seriesData?.get(series)); redraw(); });
 // O H L C and change of the hovered bar (latest when not hovering), like TradingView's legend
 function showOhlc(b) {
   b ||= rows.length ? toCandle(rows.at(-1)) : null;
@@ -368,7 +387,7 @@ function connect(my) {
   const onRow = d => {
     if (rows.at(-1)?.[0] === d[0]) rows[rows.length - 1] = d; else rows.push(d); // keep rows current so a later setData keeps live candles
     series.update(toCandle(d));
-    const last = rsiLine && rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
+    const last = rsiLine && rsiData().at(-1); if (last) { rsiLine.update(last); showRsi(last.value); } drawMacd(true); drawEma(true); // ponytail: full O(n) recompute per tick, fine below ~50k bars
     showOhlc(); redraw();
   };
   const sock = ws = new WebSocket(src === 'okx' ? 'wss://ws.okx.com:8443/ws/v5/business' : `wss://data-stream.binance.vision/ws/${bnSym().toLowerCase()}@kline_${BN[cur.bar]}`);
@@ -425,7 +444,7 @@ $('all').onclick = async () => {
 };
 
 // ---- drawing tools: trend lines and Elliott waves, anchored to time + price so they follow pan, zoom and timeframe ----
-const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, fib: 2, fibext: 3, ew5: 6, ewdiag: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6, prange: 2, drange: 2, dprange: 2 }; // clicks per tool
+const TOOLS = { trend: 2, ray: 2, hline: 1, channel: 3, fib: 2, fibext: 3, ew5: 6, ewdiag: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6, prange: 2, drange: 2, dprange: 2, pos: 3 }; // clicks per tool
 const NAMES = { ew5: ['', '1', '2', '3', '4', '5'], ewdiag: ['', '1', '2', '3', '4', '5'], ewabc: ['', 'A', 'B', 'C'], ewtri: ['', 'A', 'B', 'C', 'D', 'E'], ewwxy: ['', 'W', 'X', 'Y'], ewwxyxz: ['', 'W', 'X', 'Y', 'X', 'Z'] };
 const cv = $('draw'), chartEl = $('chart');
 let drawings = [], pending = null, hover = null, raf, sel = -1, drag = null;
@@ -544,6 +563,7 @@ function geom(d, T, w) {
     if (lv) for (const f of lv) { const y = series.priceToCoordinate(f.price); segs.push(y == null ? null : [{ x: x0, y }, { x: w, y }]); }
   }
   else if (MEASURE[d.tool]) { if (n > 1) { const [a, b] = q, c = { x: b.x, y: a.y }, e = { x: a.x, y: b.y }; segs.push([a, c], [c, b], [b, e], [e, a]); } } // the box
+  else if (d.tool === 'pos') { const x0 = Math.min(...q.map(p => p.x)), x1 = Math.max(x0 + 80, ...q.map(p => p.x)); q.forEach(p => segs.push([{ x: x0, y: p.y }, { x: x1, y: p.y }])); } // entry, SL, TP levels
   else if (d.tool === 'channel') {
     if (n > 1) segs.push([q[0], q[1]]);
     if (n > 2) { const dy = q[2].y - yAt(q[0], q[1], q[2].x); segs.push([{ x: q[0].x, y: q[0].y + dy }, { x: q[1].x, y: q[1].y + dy }]); }
@@ -702,7 +722,8 @@ $('ewOn').checked = pref('ewOn', true);
 $('ewOn').onchange = e => { setPref('ewOn', e.target.checked); redraw(); };
 function paint() {
   const w = chart.timeScale().width(), h = chart.panes()[0].getHeight(), dpr = devicePixelRatio || 1; // price pane only, RSI pane below
-  $('rsiVal').style.top = (h + 6) + 'px'; // RSI value label sits at the top of the RSI pane
+  $('rsiVal').style.top = (h + 6) + 'px'; // each value label sits at the top of its own pane
+  $('macdVal').style.top = (h + 6 + (rsiLine ? chart.panes()[1].getHeight() + 1 : 0)) + 'px';
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.width = w + 'px'; cv.style.height = h + 'px';
   }
@@ -711,10 +732,10 @@ function paint() {
   const T = barTimes();
   const list = drawings.map((d, i) => ({ ...d, picked: i === sel }));
   if (pending) list.push({ tool: pending.tool, pts: hover ? [...pending.pts, hover] : pending.pts, picked: true });
+  const ew = ewAuto(); // first, so it stays under my own lines; not in drawings, so it never takes a tap
+  if (ew) { const d = { tool: ew.tool, pts: ew.w.map(p => ({ t: toCandle(rows[p.i]).time, p: p.p })), color: '#e040fb', style: 'dash', width: 1.2 }, ge = geom(d, T, w); if (ge) shape(g, d, ge, w); }
   let box = null;
   list.forEach((d, i) => { if (i < drawings.length && !shown(d)) return; const ge = geom(d, T, w); if (!ge) return; shape(g, d, ge, w); if (i === sel) box = ge.q; });
-  const ew = ewAuto(); // drawn under nothing selectable, so it never steals a tap
-  if (ew) { const d = { tool: ew.tool, pts: ew.w.map(p => ({ t: toCandle(rows[p.i]).time, p: p.p })), color: '#e040fb', style: 'dash', width: 1.2 }, ge = geom(d, T, w); if (ge) shape(g, d, ge, w); }
   placeToolbar(box, w);
   showCountdown();
 }
@@ -777,10 +798,28 @@ function measure(g, d, q, w) {
   lines.forEach((t, i) => g.fillText(t, lx, ly + 11 + i * 16));
 }
 
+// Long / Short plan from entry, stop and target: the stop's side of the entry says which one it is
+function posInfo([e, sl, tp]) {
+  const s = sl < e ? 1 : -1, pc = v => `${v >= e ? '+' : '−'}${Math.abs((v / e - 1) * 100).toFixed(2)}%`;
+  return { side: s > 0 ? 'Long' : 'Short', rr: tp == null || sl === e ? null : (tp - e) * s / Math.abs(e - sl), pc };
+}
+function position(g, d, segs, w) {
+  const P = d.pts.map(p => p.p), { side, rr, pc } = posInfo(P), [[a, b]] = segs, C = ['#787b86', '#ef5350', '#26a69a'];
+  const dec = P[0] < 1 ? 5 : P[0] < 10 ? 4 : 2, f = v => v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  segs.forEach(([c], i) => { if (!i) return; g.fillStyle = C[i]; g.globalAlpha = .18; g.fillRect(a.x, Math.min(a.y, c.y), b.x - a.x, Math.abs(c.y - a.y)); g.globalAlpha = 1; });
+  const txt = [rr == null ? side : rr > 0 ? `${side} ${f(P[0])} · R:R ${rr.toFixed(2)}` : `⚠ TP อยู่ฝั่งเดียวกับ SL`, `SL ${f(P[1])} (${pc(P[1])})`, P[2] != null && `TP ${f(P[2])} (${pc(P[2])})`];
+  segs.forEach(([c, e], i) => {
+    g.strokeStyle = C[i]; g.beginPath(); g.moveTo(c.x, c.y); g.lineTo(e.x, e.y); g.stroke();
+    const tw = g.measureText(txt[i]).width + 10, x = Math.max(0, Math.min(w - tw, (c.x + e.x - tw) / 2)), up = i ? c.y < a.y : false; // SL / TP labels outside the box
+    const y = i ? (up ? c.y - 20 : c.y + 4) : c.y - 8;
+    g.fillStyle = C[i]; g.fillRect(x, y, tw, 16); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(txt[i], x + tw / 2, y + 8);
+  });
+}
+
 function shape(g, d, { q, segs }, w) {
   const u = UI(), blue = d.color || '#2962ff', ink = d.textColor || '#d1d4dc', t = d.tool, names = NAMES[t], lw = d.width || u.lw;
   g.strokeStyle = blue; g.lineWidth = d.picked ? lw + 1 : lw; g.setLineDash(d.style === 'dash' ? [6, 4] : d.style === 'dot' ? [1.5, 3] : []); g.font = u.font; g.textAlign = 'center'; g.textBaseline = 'middle';
-  if (t === 'fib' || t === 'fibext') fib(g, d, q, segs, w, lw); else if (MEASURE[t]) { if (q.length > 1) measure(g, d, q, w); } else
+  if (t === 'fib' || t === 'fibext') fib(g, d, q, segs, w, lw); else if (MEASURE[t]) { if (q.length > 1) measure(g, d, q, w); } else if (t === 'pos') { if (q.length > 1) position(g, d, segs, w); } else
   for (const [a, b] of segs) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
   g.setLineDash([]);
   if (t === 'channel' && segs.length === 2) { // shade between the two rails
@@ -815,7 +854,18 @@ function shape(g, d, { q, segs }, w) {
 
 // ---- placing new points (canvas takes the pointer only while a tool is picked) ----
 function local(e) { const r = cv.getBoundingClientRect(), pt = e.touches ? e.touches[0] : e; return { x: pt.clientX - r.left, y: pt.clientY - r.top }; }
-function pointAt(e) { const { x, y } = local(e), t = xToTime(x, barTimes()), p = series.coordinateToPrice(y); return t == null || p == null ? null : { t, p }; }
+// Magnet: near a bar, a point takes its O/H/L/C; just past the candles, the highest high / lowest low within the finger's width
+let magnet = pref('magnet', false);
+function snap(x, y, touch) {
+  const i = Math.round(chart.timeScale().coordinateToLogical(x) ?? -1);
+  if (!magnet || !rows[i]) return null;
+  const n = Math.floor((touch ? 12 : 4) / chart.timeScale().options().barSpacing), c = [1, 2, 3, 4].map(f => [i, f]);
+  let hi = i, lo = i;
+  for (let k = Math.max(0, i - n); k <= i + n && rows[k]; k++) { if (+rows[k][2] > +rows[hi][2]) hi = k; if (+rows[k][3] < +rows[lo][3]) lo = k; }
+  const [k, f, d] = [...c, [hi, 2], [lo, 3]].map(([k, f]) => [k, f, Math.abs(series.priceToCoordinate(+rows[k][f]) - y)]).sort((a, b) => a[2] - b[2])[0];
+  return d <= (touch ? 40 : 20) ? { t: toCandle(rows[k]).time, p: +rows[k][f] } : null; // further away: a free point, e.g. a target
+}
+function pointAt(e) { const { x, y } = local(e), t = xToTime(x, barTimes()), p = series.coordinateToPrice(y); return t == null || p == null ? null : snap(x, y, e.pointerType === 'touch') || { t, p }; }
 cv.onpointerdown = e => {
   if (!pending) return;
   e.preventDefault();
@@ -875,7 +925,9 @@ addEventListener('pointermove', e => {
   if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
   drawings[drag.i].pts = drag.orig.map((p, j) => {
     if (drag.k >= 0 && j !== drag.k) return p;
-    const t = xToTime(timeToX(p.t, T) + dx, T), pr = series.coordinateToPrice(series.priceToCoordinate(p.p) + dy);
+    const px = timeToX(p.t, T) + dx, py = series.priceToCoordinate(p.p) + dy, sn = drag.k >= 0 && drag.moved && snap(px, py, e.pointerType === 'touch');
+    if (sn) return sn;
+    const t = xToTime(px, T), pr = series.coordinateToPrice(py);
     return t == null || pr == null ? p : { t, p: pr };
   });
   redraw();
@@ -910,6 +962,8 @@ function paste() {
   drawings.push(d); sel = drawings.length - 1; clip = d; saveDrawings(); // next paste steps on from this one
 }
 $('dCopy').onclick = () => { if (copySel()) paste(); };
+const showMagnet = () => { $('magnet').classList.toggle('on', magnet); $('magnet').setAttribute('aria-pressed', magnet); };
+$('magnet').onclick = () => { magnet = !magnet; setPref('magnet', magnet); showMagnet(); }; showMagnet();
 $('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw(); } else { const i = drawings.findLastIndex(shown); if (i >= 0) { drawings.splice(i, 1); sel = -1; saveDrawings(); } } }; // last line you can see
 // a point's time: 'YYYY-MM-DD' / ISO string (UTC) or chart time
 const toTime = t => typeof t === 'string' ? Date.parse(t) / 1000 + TZ : +t;
@@ -995,7 +1049,11 @@ $('tradesOn').onchange = e => { localStorage.setItem('tradesOn', e.target.checke
 $('clean').checked = clean;
 $('clean').onchange = e => { clean = e.target.checked; setPref('clean', clean); applyTheme(); };
 applyTheme();
-$('rsiOn').onchange = e => { layout(e.target.checked); draw(); };
+$('macdOn').checked = pref('macdOn', false);
+const panes = () => { layout($('rsiOn').checked, $('macdOn').checked); draw(); };
+$('rsiOn').onchange = panes;
+$('macdOn').onchange = e => { setPref('macdOn', e.target.checked); panes(); };
+if ($('macdOn').checked) panes();
 $('log').onchange = e => { chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); redraw(); }; // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
 $('sync').onclick = async () => {

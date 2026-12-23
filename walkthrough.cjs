@@ -77,6 +77,7 @@ async function run(name, opts) {
   // header fits, no horizontal scroll
   const hs = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   check(hs <= 0, `no horizontal page scroll (overflow ${hs}px)`);
+  check(await p.evaluate(() => [...document.querySelectorAll('header label, header button')].every(e => e.offsetHeight < 36)), 'header labels and buttons stay on one line');
   check((await p.textContent('#ohlc')).startsWith('O '), 'OHLC legend shows latest bar');
   await sleep(1100);
   const cd = await p.evaluate(() => { const r = $('cd').getBoundingClientRect(), c = chartEl.getBoundingClientRect(); return { txt: $('cd').textContent, vis: !$('cd').hidden, left: r.left - c.left, axis: chart.timeScale().width(), y: r.top - c.top, py: series.priceToCoordinate(+rows.at(-1)[4]) }; });
@@ -91,16 +92,16 @@ async function run(name, opts) {
                  ew5: [[.05, .9], [.12, .6], [.17, .75], [.27, .25], [.32, .4], [.4, .1]], ewabc: [[.45, .1], [.5, .5], [.55, .3], [.6, .8]],
                  ewtri: [[.62, .3], [.66, .7], [.7, .4], [.74, .62], [.78, .46], [.82, .56]], ewwxy: [[.84, .2], [.87, .6], [.9, .4], [.93, .8]],
                  ewwxyxz: [[.6, .9], [.64, .95], [.68, .88], [.72, .97], [.76, .9], [.8, .99]], fib: [[.86, .04], [.92, .1]], fibext: [[.12, .14], [.16, .06], [.2, .1]], ewdiag: [[.3, .95], [.34, .8], [.37, .88], [.41, .7], [.44, .84], [.48, .62]],
-                 prange: [[.55, .55], [.6, .35]], drange: [[.62, .15], [.72, .2]], dprange: [[.75, .3], [.85, .5]] };
+                 prange: [[.55, .55], [.6, .35]], drange: [[.62, .15], [.72, .2]], dprange: [[.75, .3], [.85, .5]], pos: [[.15, .5], [.2, .6], [.25, .25]] };
   for (const [tool, pts] of Object.entries(plan)) {
     await p.selectOption('#tool', tool);
     for (const [fx, fy] of pts) await tap(fx, fy);
   }
   const nd = await p.evaluate(() => drawings.length);
-  check(nd === 15, `all 15 tools drew (${nd})`);
+  check(nd === 16, `all 16 tools drew (${nd})`);
   check(await p.evaluate(() => !$('tool').querySelector('[value=abcd],[value=xabcd],[value=hs],[value=tri]')), 'only Elliott in the pattern group');
   check(await p.evaluate(() => $('tool').value === '' && !cv.classList.contains('on')), 'tool resets to none after drawing, chart pannable again');
-  check(await p.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD')).length === 15), 'drawings saved for BTC-USD');
+  check(await p.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD')).length === 16), 'drawings saved for BTC-USD');
 
   // drag: a handle moves one point, a line moves the whole drawing, and the chart must not pan meanwhile
   const scr = async (i, k) => p.evaluate(([i, k]) => { const g = geom(drawings[i], barTimes(), chart.timeScale().width()); return g.q[k]; }, [i, k]);
@@ -193,7 +194,7 @@ async function run(name, opts) {
   if (opts.hasTouch) await p.touchscreen.tap(rm.x, rm.y); else await p.mouse.click(rm.x, rm.y); await sleep(150);
   check(await p.evaluate(() => sel === 0), 'tapping a line selects it');
   await p.click('#dDel'); await sleep(100);
-  check(await p.evaluate(() => drawings.length === 14 && sel === -1 && drawings[0].tool === 'ray' && $('dtb').hidden), 'toolbar bin deletes only the selected drawing');
+  check(await p.evaluate(() => drawings.length === 15 && sel === -1 && drawings[0].tool === 'ray' && $('dtb').hidden), 'toolbar bin deletes only the selected drawing');
   // empty-area drag still pans the chart
   const e0 = await free();
   await drag({ x: e0.x - box.x, y: e0.y - box.y }, { x: e0.x - box.x - 120, y: e0.y - box.y });
@@ -247,15 +248,15 @@ async function run(name, opts) {
   // undo / escape
   if (!opts.hasTouch) {
     await p.keyboard.press('Control+z'); await sleep(100);
-    check(await p.evaluate(() => drawings.length) === 13, 'Ctrl+Z removes the last drawing');
+    check(await p.evaluate(() => drawings.length) === 14, 'Ctrl+Z removes the last drawing');
     await p.selectOption('#tool', 'trend'); await tap(.3, .3); await p.keyboard.press('Escape'); await sleep(100);
-    check(await p.evaluate(() => !pending && drawings.length === 13), 'Esc cancels a half-drawn line');
-  } else { await p.click('#undo'); check(await p.evaluate(() => drawings.length) === 13, 'undo button removes the last drawing'); }
+    check(await p.evaluate(() => !pending && drawings.length === 14), 'Esc cancels a half-drawn line');
+  } else { await p.click('#undo'); check(await p.evaluate(() => drawings.length) === 14, 'undo button removes the last drawing'); }
 
   // timeframe switch keeps drawings, at the same time/price
   const tp = await p.evaluate(() => drawings[0].pts[0]);
   await p.selectOption('#bar', '4H'); await p.waitForFunction(() => /แท่ง/.test($('status').textContent) && cur.bar === '4H'); await sleep(800);
-  check(await p.evaluate(() => drawings.length) === 13, 'drawings kept on 4H');
+  check(await p.evaluate(() => drawings.length) === 14, 'drawings kept on 4H');
   await sleep(1100); check(/^\d\d:\d\d:\d\d$/.test(await p.textContent('#cd')) || Date.now() % (4 * 3600e3) > 3 * 3600e3, '4H countdown shows hours (mm:ss in the bar\'s last hour): ' + await p.textContent('#cd'));
   const tp2 = await p.evaluate(() => drawings[0].pts[0]);
   check(tp.t === tp2.t && tp.p === tp2.p, 'drawing anchor unchanged by timeframe');
@@ -267,7 +268,7 @@ async function run(name, opts) {
   check(await p.evaluate(() => series.options().priceFormat.precision) === 5, 'DOGE price axis uses 5 decimals');
   await p.screenshot({ path: `${out}/${name}-5-doge.png` });
   await p.selectOption('#sym', 'BTC-USD'); await p.waitForFunction(() => cur.instId === 'BTC-USD' && /แท่ง/.test($('status').textContent)); await sleep(500);
-  check(await p.evaluate(() => drawings.length) === 13, 'BTC drawings come back');
+  check(await p.evaluate(() => drawings.length) === 14, 'BTC drawings come back');
 
   // All history, then a dropped socket must not throw it away
   await p.click('#all');
@@ -319,6 +320,22 @@ async function run(name, opts) {
     const hit = await p.evaluate(() => { const g = geom(drawings[0], barTimes(), chart.timeScale().width()); const [a, b] = g.segs[5]; return hitTest((a.x + b.x) / 2, a.y); });
     check(hit && hit.i === 0, 'clicking a fib level line selects the fib');
   }
+  // Long / Short: side from the stop, R:R from the target
+  const pi = await p.evaluate(() => [posInfo([100, 90, 130]), posInfo([100, 110, 80]), posInfo([100, 90, 95])].map(x => x.side + ' ' + x.rr));
+  check(pi.join() === 'Long 3,Short 2,Long -0.5', 'Long/Short side and R:R ' + pi);
+  // MACD pane: MACD = EMA12 - EMA26, histogram = MACD - signal, still right with RSI toggled around it
+  await p.check('#macdOn'); await p.uncheck('#rsiOn'); await p.check('#rsiOn'); await sleep(300);
+  const mc = await p.evaluate(() => { const c = rows.map(r => +r[4]), [h, m, s] = macdS.map(x => x.data().at(-1).value); return { panes: chart.panes().length, own: macdS[1].getPane().paneIndex(), rsi: rsiLine.getPane().paneIndex(), e1: m - (ema(c, 12).at(-1) - ema(c, 26).at(-1)), e2: h - (m - s), txt: $('macdVal').textContent }; });
+  check(mc.panes === 3 && mc.rsi === 1 && mc.own === 2 && Math.abs(mc.e1) < 1e-6 && Math.abs(mc.e2) < 1e-6 && /^MACD 12 26 9/.test(mc.txt), 'MACD in its own pane under RSI ' + JSON.stringify(mc));
+  await p.screenshot({ path: `${out}/${name}-10-macd.png` });
+  await p.uncheck('#macdOn'); await sleep(200);
+  check(await p.evaluate(() => chart.panes().length === 2 && !macdS && $('macdVal').hidden), 'MACD pane goes away');
+  // magnet: a tap just above a wick lands on its high; far from the candles stays free; off = free
+  await p.click('#magnet');
+  const mg = await p.evaluate(touch => { const i = rows.length - 12, x = timeToX(toCandle(rows[i]).time, barTimes()), n = Math.floor((touch ? 12 : 4) / chart.timeScale().options().barSpacing), hi = Math.max(...rows.slice(i - n, i + n + 1).map(r => +r[2]));
+    const y = series.priceToCoordinate(hi) - 6, on = snap(x, y, touch), far = snap(x, series.priceToCoordinate(hi) - 200, touch); return { ok: on?.p === hi && far === null, on, hi }; }, !!opts.hasTouch);
+  await p.click('#magnet');
+  check(mg.ok && await p.evaluate(() => snap(100, 100, true) === null && !$('magnet').classList.contains('on')), 'magnet snaps to the wick, only nearby, only when on ' + JSON.stringify(mg));
   // automatic Elliott count: rules and Fibo scoring on textbook waves, and one line in the legend
   const ewt = await p.evaluate(() => [ewFit([100, 200, 138.2, 300, 238, 340])?.tool, ewFit([100, 200, 90, 300, 238, 340]), ewFit([100, 200, 150, 400, 180, 330]), // 2 below 0; 4 into 1
     ewFit([100, 60, 85, 45])?.tool, ewFit([100, 60, 85, 70]), ewFit([100, 200, 138.2, 300, 238])?.tool, ewFit([100, 60, 85, 69.5, 79.2, 73.3])?.tool, ewFit([100, 60, 85, 55, 79.2, 73.3])?.tool, !$('ewAuto').hidden && /^EW อัตโนมัติ/.test($('ewAuto').textContent)]);
@@ -346,8 +363,9 @@ async function run(name, opts) {
 }
 
 (async () => {
-  await run('desktop', { viewport: { width: 1440, height: 900 } });
-  await run('phone', { ...devices['Pixel 7'] });
+  const only = process.argv[5]; // optional: desktop | phone, to run the two side by side
+  if (only !== 'phone') await run('desktop', { viewport: { width: 1440, height: 900 } });
+  if (only !== 'desktop') await run('phone', { ...devices['Pixel 7'] });
   log('\nrequests:', JSON.stringify(stats));
   log(problems.length ? `\n${problems.length} PROBLEM(S):\n- ` + problems.join('\n- ') : '\nALL CHECKS PASSED');
   process.exit(problems.length ? 1 : 0);

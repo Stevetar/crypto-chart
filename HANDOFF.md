@@ -26,9 +26,11 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - **Fallback:** if OKX is unreachable (Thai mobile networks block it), the page switches to Binance `XXXUSDT` on `data-api.binance.vision` / `data-stream.binance.vision`, and the status shows "(Binance …)".
 - **DXY:** computed in the page from ECB reference rates (`api.frankfurter.dev`, free, no key, CORS `*`) with ICE's formula (EUR .576, JPY .136, GBP .119, CAD .091, SEK .042, CHF .036). One fixing a day, so 1D/1W only (intraday is forced to 1D), open = previous close, no live socket. History from 1999. Values sit a little off ICE's close because ECB fixes at 14:15 CET.
 - **History:** scrolling left pages older bars; **ทั้งหมด** pages to the start on 1D. History before OKX's index (~2020) continues from Binance (2017+). CryptoCompare was removed because it now requires an API key.
-- **Indicators:** RSI 14 in its own pane (0–100 axis, 30/70); EMA 20/50/100/200; Log scale; OHLC legend; candle countdown under the price label.
+- **Indicators:** RSI 14 in its own pane (0–100 axis, 30/70); MACD 12/26/9 in a pane under it (off by default, remembered); EMA 20/50/100/200; Log scale; OHLC legend; candle countdown under the price label.
 
 **Drawing tools** (anchored to time + price, saved per coin in localStorage, synced to Firestore when logged in)
+- **Long / Short (`pos`):** 3 taps: entry, SL, TP. The stop's side of the entry decides Long or Short; the labels show R:R and % to each level.
+- **Magnet (🧲, off by default, remembered):** a placed or dragged point takes the O/H/L/C of the nearest bar, or the highest high / lowest low within a finger's width (12px touch, 4px mouse). Beyond 40px (20px mouse) it stays free, e.g. for targets.
 - **Tools:** ช่วงราคา / ช่วงเวลา / ช่วงราคา+เวลา (measurers: shaded box, arrows, label with change, %, bars and time), Trend, Ray, Horizontal, Parallel channel, Fib Retracement (the owner's 14 levels 0…200%), Fib Extension (trend-based, A-B-C)
 - **Elliott:** Impulse 12345 (warns on broken hard rules), Diagonal 12345 (allows 4 overlapping 1, labels Expanding/Contracting), ABC, ABCDE, WXY, WXYXZ
 - **Editing:** select, drag a handle or the whole line, floating toolbar (colour, text, width, style, lock, duplicate, delete, "ปิด" = check Elliott rules on bar closes)
@@ -54,7 +56,7 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 ```bash
 npm pack lightweight-charts@5.2.1 xlsx@0.18.5 && tar xzf lightweight-charts-5.2.1.tgz && mkdir x && tar xzf xlsx-0.18.5.tgz -C x
 node test.mjs $PWD/package/dist/lightweight-charts.standalone.production.js $PWD/x/package/dist/xlsx.full.min.js   # prints "ok"
-node walkthrough.cjs $PWD/index.html $PWD/package/dist/lightweight-charts.standalone.production.js /tmp/shots     # "ALL CHECKS PASSED"
+node walkthrough.cjs $PWD/index.html $PWD/package/dist/lightweight-charts.standalone.production.js /tmp/shots     # "ALL CHECKS PASSED"; add `desktop` or `phone` to run the halves side by side (~35s)
 ```
 - Playwright and Chromium come preinstalled in the cloud container. If an ESM `import` of playwright fails, use `createRequire`, as `test.mjs` does.
 - Tests set `window.FIREBASE_CONFIG = null` to run local-only. The sync test fakes Firebase across two browser contexts.
