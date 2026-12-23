@@ -14,18 +14,33 @@
   #legend { position: absolute; left: 8px; right: 90px; top: 6px; z-index: 3; font-size: 12px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; }
   #ohlc { font-variant-numeric: tabular-nums; }
   #emaKey { display: flex; gap: 8px; }
-  #ewAuto { color: #e040fb; }
+  .row { display: flex; gap: 2px 12px; flex-wrap: wrap; }
+  #ewAuto { color: #e040fb; background: none; border: 0; padding: 0; font: inherit; text-align: left; pointer-events: auto; cursor: pointer; align-self: flex-start; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ewAuto.open { white-space: normal; background: #131722d9; }
   #draw { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; }
   #dtb { position: absolute; z-index: 5; display: flex; gap: 2px; align-items: center; padding: 4px; background: #1e222d; border: 1px solid #363a45; border-radius: 6px; box-shadow: 0 2px 8px #0008; }
   #dtb > * { height: 30px; min-width: 30px; padding: 0 6px; font-size: 13px; }
   #dtb input[type=color] { width: 30px; padding: 2px; }
   #dtb .on { background: #2962ff; }
   #draw.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
-  .tools { display: flex; gap: 4px; align-items: center; min-width: 0; }
-  header label, header button { white-space: nowrap; }
+  .tools { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  header label, header button, summary { white-space: nowrap; }
+  header select, header button, summary { height: 34px; box-sizing: border-box; }
+  #tfs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+  #tfs button { flex: none; min-width: 30px; padding: 0 4px; background: none; border-color: transparent; opacity: .75; }
+  #tfs .on { background: #2962ff; color: #fff; opacity: 1; }
+  .menu { position: relative; }
+  summary { list-style: none; cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: center; min-width: 38px; background: #1e222d; border: 1px solid #363a45; border-radius: 4px; }
+  summary::-webkit-details-marker { display: none; }
+  .menu[open] summary { background: #363a45; }
+  .menu > div { position: absolute; right: 0; top: 40px; z-index: 10; display: flex; flex-direction: column; padding: 6px; background: #1e222d; border: 1px solid #363a45; border-radius: 6px; box-shadow: 0 4px 16px #000a; }
+  .menu label, .menu > div button { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 8px; background: none; border: 0; border-radius: 4px; text-align: left; }
+  .menu input { width: 18px; height: 18px; margin: 0; }
+  .menu > div > :hover { background: #2a2e39; }
   #tool { min-width: 0; flex: 1 1 auto; }
   #status, #sheetStatus { font-size: 12px; }
-  @media (min-width: 900px) { #status { margin-left: auto; } }
+  @media (max-width: 899px) { header { gap: 6px; } .tools { flex: 1 0 100%; } #sym { width: 100px; } #tfs { flex: 1; justify-content: space-between; } }
+  @media (min-width: 900px) { .tools { margin-left: auto; } #tool { width: 220px; } }
   #cd { position: absolute; z-index: 3; pointer-events: none; font: 11px/16px system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #fff; text-align: center; border-radius: 0 0 2px 2px; }
   #rsiVal, #macdVal { position: absolute; left: 8px; top: 76%; z-index: 3; font-size: 12px; color: #b388ff; pointer-events: none; }
   #macdVal { color: #4fc3f7; }
@@ -41,22 +56,11 @@
   <select id="sym" aria-label="Index">
     <option>BTC-USD</option><option>ETH-USD</option><option>SOL-USD</option><option>XRP-USD</option><option>DOGE-USD</option><option>DXY</option>
   </select>
-  <select id="bar" aria-label="Timeframe">
+  <select id="bar" hidden aria-label="Timeframe">
     <option>1m</option><option>5m</option><option>15m</option><option selected>1H</option>
     <option>4H</option><option value="1Dutc">1D</option><option value="1Wutc">1W</option>
   </select>
-  <button id="all" type="button">ทั้งหมด</button>
-  <label><input id="log" type="checkbox"> Log</label>
-  <label><input id="rsiOn" type="checkbox" checked> RSI</label>
-  <label title="MACD 12, 26, 9: ดูโมเมนตัมคลื่น 3 และ divergence ของคลื่น 5"><input id="macdOn" type="checkbox"> MACD</label>
-  <label><input id="emaOn" type="checkbox" checked> EMA</label>
-  <label title="ธีมคลีน: EMA เหลือ 50/200 ไม่มีตาราง ป้ายและเส้นช่วยเล็กและจางลง"><input id="clean" type="checkbox" checked> คลีน</label>
-  <label title="โชว์หรือซ่อนลูกศรซื้อขายจากชีต"><input id="tradesOn" type="checkbox" checked> ซื้อขาย</label>
-  <label title="นับคลื่น Elliott อัตโนมัติ: เลือกการนับที่ผ่านกฎและเข้าสัดส่วน Fibo ที่สุด 1 ชุด (เส้นประม่วง ไม่บันทึก)"><input id="ewOn" type="checkbox" checked> EW</label>
-  <button id="imp" type="button">นำเข้าเทรด</button>
-  <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
-  <button id="sheet" type="button">ชีท</button>
-  <button id="sync" type="button" title="Login ด้วย Google เพื่อซิงก์เส้นที่วาดระหว่างมือถือกับคอม" hidden>☁ Login</button>
+  <div id="tfs" role="group" aria-label="Timeframe"></div>
   <span class="tools">
     <select id="tool" aria-label="เครื่องมือวาด" title="ปุ่มลัด: Alt+T Trend · Alt+R Ray · Alt+H แนวนอน · Alt+C Channel · Alt+F Fib · Alt+E Fib Ext · Alt+W Impulse · Alt+D Diagonal · Ctrl+C/V คัดลอก/วาง · Ctrl+D ทำซ้ำ · Ctrl+Z ย้อน · Delete ลบ · Esc ยกเลิก">
       <option value="">✎ วาด</option>
@@ -69,11 +73,25 @@
     <button id="undo" type="button" title="ย้อนเส้นล่าสุด (Ctrl+Z)" aria-label="ย้อนเส้นล่าสุด">↶</button>
     <button id="magnet" type="button" title="แม่เหล็ก: จุดที่วาดหรือลากจะเกาะ O/H/L/C ของแท่งใกล้นิ้ว" aria-label="แม่เหล็ก" aria-pressed="false">🧲</button>
     <button id="clear" type="button" title="ลบเส้นที่เลือก (Delete) หรือทั้งหมด">ลบเส้น</button>
-    <button id="impDraw" type="button" title="วางชุดเส้น (JSON) ลงกราฟเหรียญนี้">นำเข้าเส้น</button>
-    <button id="tfAll" type="button" title="เส้นที่ผูกกับกรอบเวลา: โชว์เฉพาะกรอบที่วาด หรือโชว์ทุกกรอบ">เส้น: กรอบนี้</button>
+    <details class="menu"><summary title="อินดิเคเตอร์และการแสดงผล" aria-label="อินดิเคเตอร์และการแสดงผล">ƒx</summary><div>
+      <label><input id="rsiOn" type="checkbox" checked> RSI</label>
+      <label title="MACD 12, 26, 9: ดูโมเมนตัมคลื่น 3 และ divergence ของคลื่น 5"><input id="macdOn" type="checkbox"> MACD</label>
+      <label><input id="emaOn" type="checkbox" checked> EMA</label>
+      <label title="นับคลื่น Elliott อัตโนมัติ: เลือกการนับที่ผ่านกฎและเข้าสัดส่วน Fibo ที่สุด 1 ชุด (เส้นประม่วง ไม่บันทึก)"><input id="ewOn" type="checkbox" checked> EW อัตโนมัติ</label>
+      <label title="โชว์หรือซ่อนลูกศรซื้อขายจากชีต"><input id="tradesOn" type="checkbox" checked> ลูกศรซื้อขาย</label>
+      <label><input id="log" type="checkbox"> สเกล Log</label>
+      <label title="ธีมคลีน: EMA เหลือ 50/200 ไม่มีตาราง ป้ายและเส้นช่วยเล็กและจางลง"><input id="clean" type="checkbox" checked> ธีมคลีน</label>
+      <button id="tfAll" type="button" title="เส้นที่ผูกกับกรอบเวลา: โชว์เฉพาะกรอบที่วาด หรือโชว์ทุกกรอบ">เส้น: กรอบนี้</button>
+    </div></details>
+    <details class="menu" id="more"><summary title="เพิ่มเติม" aria-label="เพิ่มเติม">⋯</summary><div>
+      <button id="all" type="button">โหลดประวัติทั้งหมด</button>
+      <button id="impDraw" type="button" title="วางชุดเส้น (JSON) ลงกราฟเหรียญนี้">นำเข้าเส้น</button>
+      <button id="imp" type="button">นำเข้าเทรด</button>
+      <button id="sheet" type="button">เชื่อม Google Sheet</button>
+      <button id="sync" type="button" title="Login ด้วย Google เพื่อซิงก์เส้นที่วาดระหว่างมือถือกับคอม" hidden>☁ Login</button>
+    </div></details>
   </span>
-  <span id="sheetStatus"></span>
-  <span id="status"></span>
+  <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
 </header>
 <div id="chart"><canvas id="draw"></canvas>
 <div id="dtb" hidden>
@@ -87,7 +105,7 @@
   <button id="dCopy" type="button" title="ทำซ้ำ (Ctrl+D)" aria-label="ทำซ้ำ">⧉</button>
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
-</div><div id="legend"><div id="ohlc"></div><div id="ewAuto" hidden></div><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div></div><div id="rsiVal"></div><div id="macdVal"></div><div id="cd" hidden></div></div>
+</div><div id="legend"><div id="ohlc"></div><button id="ewAuto" type="button" aria-expanded="false" hidden></button><div class="row"><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div><span id="status"></span><span id="sheetStatus"></span></div></div><div id="rsiVal"></div><div id="macdVal"></div><div id="cd" hidden></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance) · DXY: คำนวณจากค่าเงินอ้างอิง ECB (Frankfurter)</footer>
 
 <script>
@@ -362,6 +380,7 @@ async function load() {
   const my = ++gen;
   if ($('sym').value === 'DXY' && !/^1[DW]/.test($('bar').value)) $('bar').value = '1Dutc'; // one fixing a day
   cur = { instId: $('sym').value.trim().toUpperCase(), bar: $('bar').value };
+  [...$('tfs').children].forEach((b, i) => { const on = $('bar').options[i].value === cur.bar; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   ws?.close(); ws = null; clearInterval(ping);
   rows = []; // so a scroll-back started now can't prepend the new symbol's bars onto the old ones
   $('status').textContent = 'กำลังโหลด…';
@@ -705,7 +724,7 @@ function ewAuto() {
     ewAlt = found.find(f => f.w[0].i !== ewBest.w[0].i || f.tool !== ewBest.tool) || null; // the runner-up that starts elsewhere or reads differently
   }
   const el = $('ewAuto'); el.hidden = !on; el.style.opacity = ewBest ? 1 : .6;
-  if (!ewBest) { el.textContent = 'EW อัตโนมัติ: ยังไม่มีการนับที่ผ่านกฎและเข้า Fibo ชัดพอ'; return null; }
+  if (!ewBest) { el.textContent = 'EW: ยังไม่มีการนับที่ผ่านกฎและเข้า Fibo ชัดพอ'; return null; }
   const { tool, w, err } = ewBest, P = w.map(p => p.p), s = P[1] > P[0] ? 1 : -1, up = s > 0 ? 'ขาขึ้น' : 'ขาลง', L = i => Math.abs(P[i] - P[i - 1]);
   const f = v => v.toLocaleString(undefined, { maximumFractionDigits: v < 1 ? 5 : v < 10 ? 4 : v < 1000 ? 2 : 0 });
   const msg = w.length === 6 ? (tool === 'ew5' ? `Impulse ${up}ครบ 5 → มักปรับฐาน ABC ไปโซน ${f(P[5] - s * .382 * Math.abs(P[5] - P[0]))}–${f(P[5] - s * .618 * Math.abs(P[5] - P[0]))}`
@@ -715,7 +734,7 @@ function ewAuto() {
     : tool === 'ew5' ? `จบคลื่น 3 ${up}? · คลื่น 4 มักย่อถึง ${f(P[3] - s * .382 * L(3))} · ห้ามผ่าน ${f(P[1])}`
     : `${tool === 'ewwxy' ? 'WXY (double zigzag)' : 'ABC'} ${up}ครบ → ถ้ากลับผ่าน ${tool === 'ewwxy' ? 'X' : 'B'} (${f(P[2])}) ยืนยันจบปรับฐาน`;
   const pct = e => Math.round(Math.max(0, 1 - e / .5) * 100) + '%';
-  el.textContent = `EW อัตโนมัติ: ${msg} · Fibo เข้า ${pct(err)}` + (ewAlt ? ` · สำรอง: ${EWNAME(ewAlt.tool, ewAlt.w.length)} เริ่ม ${f(ewAlt.w[0].p)} (${pct(ewAlt.err)})` : '');
+  el.textContent = `EW: ${msg} · Fibo เข้า ${pct(err)}` + (ewAlt ? ` · สำรอง: ${EWNAME(ewAlt.tool, ewAlt.w.length)} เริ่ม ${f(ewAlt.w[0].p)} (${pct(ewAlt.err)})` : '');
   return ewBest;
 }
 $('ewOn').checked = pref('ewOn', true);
@@ -898,7 +917,7 @@ function hitTest(x, y, touch) {
 // starting on a line still move the chart. A second finger cancels a drag.
 let tap = null;
 function grab(e) {
-  if (pending || (e.button ?? 0) !== 0 || e.target.closest?.('#dtb')) return;
+  if (pending || (e.button ?? 0) !== 0 || e.target.closest?.('#dtb, #ewAuto')) return;
   const touch = e.pointerType === 'touch' || !!e.touches;
   if (touch && (e.touches?.length > 1 || (e.type === 'pointerdown' && (drag || tap)))) { // pinch
     if (drag) { drawings[drag.i].pts = drag.orig; drag = null; redraw(); }
@@ -1003,7 +1022,7 @@ $('clear').onclick = () => {
 };
 addEventListener('keydown', e => {
   if (e.target.matches?.('input, select, textarea')) return;
-  if (e.key === 'Escape') { setTool(''); sel = -1; redraw(); }
+  if (e.key === 'Escape') { closeMenus(); setTool(''); sel = -1; redraw(); }
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { e.preventDefault(); $('clear').click(); }
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (mod && k === 'z') { e.preventDefault(); $('undo').click(); }
@@ -1056,6 +1075,13 @@ $('macdOn').onchange = e => { setPref('macdOn', e.target.checked); panes(); };
 if ($('macdOn').checked) panes();
 $('log').onchange = e => { chart.priceScale('right').applyOptions({ mode: e.target.checked ? 1 : 0 }); redraw(); }; // 1 = logarithmic
 $('sym').onchange = $('bar').onchange = load;
+// one tap per timeframe; the hidden #bar select stays the single source of truth
+$('tfs').append(...[...$('bar').options].map(o => { const b = document.createElement('button'); b.type = 'button'; b.dataset.v = o.value; b.textContent = o.text; b.onclick = () => { $('bar').value = o.value; load(); }; return b; }));
+// menus: a tap elsewhere or Esc closes them, so does picking an action in ⋯ (ƒx stays open for several ticks)
+const closeMenus = keep => document.querySelectorAll('.menu[open]').forEach(m => { if (m !== keep) m.open = false; });
+addEventListener('pointerdown', e => closeMenus(e.target.closest?.('.menu')), true);
+$('more').addEventListener('click', e => { if (e.target.closest('button')) closeMenus(); });
+$('ewAuto').onclick = () => $('ewAuto').setAttribute('aria-expanded', $('ewAuto').classList.toggle('open'));
 $('sync').onclick = async () => {
   if (!fdb) return;
   const auth = firebase.auth();

@@ -21,6 +21,11 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - Firebase compat **11.10.0** from gstatic (app, auth, firestore), loaded at startup.
 
 ## Features (all working and tested)
+**Header (two lines on a phone, one on a desktop)**
+- Line 1: coin and timeframe buttons (`#tfs`, built from the hidden `#bar` select, which stays the source of truth). Line 2: draw, undo, 🧲, delete, and two menus.
+- **ƒx** holds the display ticks (RSI, MACD, EMA, auto EW, trade arrows, Log, clean theme, lines per timeframe). **⋯** holds load-all, imports, Google Sheet and login. Both are `<details class="menu">`; a tap outside or Esc closes them.
+- The status text sits on the EMA line of the legend. The auto-EW text is one line until tapped.
+
 **Data and indicators**
 - **Prices:** OKX USD index first (`BTC/ETH/SOL/XRP/DOGE-USD`, TF 1m–1W), live over WebSocket, reconnects and back-fills missed bars.
 - **Fallback:** if OKX is unreachable (Thai mobile networks block it), the page switches to Binance `XXXUSDT` on `data-api.binance.vision` / `data-stream.binance.vision`, and the status shows "(Binance …)".

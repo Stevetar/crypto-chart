@@ -7,6 +7,7 @@ import assert from 'assert';
 
 const [lib, xlsxLib] = process.argv.slice(2);
 const b = await chromium.launch();
+const menuClick = async (pg, s) => { await pg.click('#more summary'); await pg.click(s); }; // these sit in the ⋯ menu
 const p = await b.newPage();
 await p.addInitScript(() => { window.FIREBASE_CONFIG = null; }); // main checks run local-only; the sync test below fakes Firebase
 const errors = [];
@@ -51,7 +52,7 @@ assert.equal(data[3].close, 104, 'live update applied');
 assert.ok(seen.includes('/api/v5/market/index-candles'), 'index endpoint used: ' + seen);
 
 // "All" switches to daily, pages OKX index history until empty, then continues on Binance
-await p.click('#all');
+await menuClick(p, '#all');
 await p.waitForFunction(() => document.getElementById('status').textContent.includes('ครบทั้งหมด'));
 assert.equal(await p.inputValue('#bar'), '1Dutc');
 assert.ok(historyCalls >= 2, 'kept paging until empty');
@@ -258,11 +259,11 @@ const line = (t, p) => ({ tool: 'trend', pts: [{ t, p }, { t: t + 3600, p: p + 1
 assert.equal(await phone.textContent('#sync'), '☁ Login', 'login button shows when configured');
 // the phone drew before ever logging in; first login uploads it
 await phone.evaluate(l => { drawings = [l]; saveDrawings(); }, line(1700000000, 100));
-await phone.click('#sync'); await phone.waitForTimeout(200);
+await menuClick(phone, '#sync'); await phone.waitForTimeout(200);
 assert.match(await phone.textContent('#sync'), /☁ Steve/);
 assert.equal(JSON.parse(store['users/u1/drawings/BTC-USD']).items.length, 1, 'first login uploads this device\'s lines');
 // the computer logs in and gets them
-await computer.click('#sync'); await computer.waitForTimeout(200);
+await menuClick(computer, '#sync'); await computer.waitForTimeout(200);
 assert.deepEqual(await computer.evaluate(() => drawings), [line(1700000000, 100)], 'computer receives the phone\'s line');
 // a change on the computer reaches the phone (writes are batched 500ms)
 await computer.evaluate(l => { drawings.push(l); saveDrawings(); }, line(1700003600, 102));
@@ -270,7 +271,7 @@ await computer.waitForTimeout(800);
 assert.equal(await phone.evaluate(() => drawings.length), 2, 'phone receives the computer\'s new line');
 assert.equal(await phone.evaluate(() => JSON.parse(localStorage.getItem('draw:BTC-USD')).length), 2, 'and keeps it offline too');
 // logout leaves local lines alone
-await computer.click('#sync'); await computer.waitForTimeout(200);
+await menuClick(computer, '#sync'); await computer.waitForTimeout(200);
 assert.equal(await computer.textContent('#sync'), '☁ Login');
 assert.equal(await computer.evaluate(() => drawings.length), 2);
 assert.deepEqual([...phone.errs, ...computer.errs], []);

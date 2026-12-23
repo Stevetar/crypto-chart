@@ -58,6 +58,11 @@ async function run(name, opts) {
   await ctx.addInitScript(() => { window.FIREBASE_CONFIG = null; });
   await setup(ctx);
   const p = await ctx.newPage(), errors = [];
+  // header controls live in menus and timeframe buttons now: open the menu / press the button like a person would
+  for (const k of ['click', 'check', 'uncheck']) { const f = p[k].bind(p); p[k] = async (s, ...a) => {
+    const m = await p.evaluate(s => { const d = document.querySelector(s)?.closest('.menu'); if (d && !d.open) d.querySelector('summary').click(); return !!d; }, s);
+    await f(s, ...a); if (m) await p.evaluate(() => closeMenus()); }; }
+  const pick = p.selectOption.bind(p); p.selectOption = (s, v) => s === '#bar' ? p.click(`#tfs [data-v="${v}"]`) : pick(s, v);
   p.on('pageerror', e => errors.push(e.message));
   p.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   p.on('dialog', d => d.type() === 'prompt' ? d.accept('แนวรับ') : d.accept());
@@ -77,7 +82,18 @@ async function run(name, opts) {
   // header fits, no horizontal scroll
   const hs = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   check(hs <= 0, `no horizontal page scroll (overflow ${hs}px)`);
-  check(await p.evaluate(() => [...document.querySelectorAll('header label, header button')].every(e => e.offsetHeight < 36)), 'header labels and buttons stay on one line');
+  check(await p.evaluate(() => [...document.querySelectorAll('header label, header button')].every(e => e.offsetHeight < 42)), 'header labels and buttons stay on one line');
+  const hh = await p.evaluate(() => [document.querySelector('header').offsetHeight, $('tfs').scrollWidth - $('tfs').clientWidth]);
+  check(hh[0] <= (opts.hasTouch ? 92 : 52) && hh[1] <= 0, `header is ${opts.hasTouch ? 2 : 1} line(s), every timeframe visible (${hh})`);
+  for (const m of [0, 1]) { // both menus open inside the screen, above the chart, and a tap outside closes them
+    await p.locator('.menu summary').nth(m).click(); await sleep(100);
+    if (m === 0) await p.screenshot({ path: `${out}/${name}-0-menu.png` });
+    const r = await p.evaluate(m => { const d = document.querySelectorAll('.menu')[m].lastElementChild, b = d.getBoundingClientRect(), t = document.elementFromPoint(b.left + 20, b.bottom - 20); return b.left >= 0 && b.right <= innerWidth && d.contains(t); }, m);
+    const o = at(.1, .9); opts.hasTouch ? await p.touchscreen.tap(o.x, o.y) : await p.mouse.click(o.x, o.y); await sleep(100);
+    check(r && await p.evaluate(() => !document.querySelector('.menu[open]')), `menu ${m} opens on screen and closes on a tap outside`);
+  }
+  const ewh = () => p.evaluate(() => $('ewAuto').offsetHeight), e1 = await ewh(); await p.click('#ewAuto'); const e2 = await ewh(); await p.click('#ewAuto');
+  check(e1 < 22 && e2 >= e1 && await ewh() === e1, `EW text is one line until tapped (${e1} → ${e2})`);
   check((await p.textContent('#ohlc')).startsWith('O '), 'OHLC legend shows latest bar');
   await sleep(1100);
   const cd = await p.evaluate(() => { const r = $('cd').getBoundingClientRect(), c = chartEl.getBoundingClientRect(); return { txt: $('cd').textContent, vis: !$('cd').hidden, left: r.left - c.left, axis: chart.timeScale().width(), y: r.top - c.top, py: series.priceToCoordinate(+rows.at(-1)[4]) }; });
@@ -338,7 +354,7 @@ async function run(name, opts) {
   check(mg.ok && await p.evaluate(() => snap(100, 100, true) === null && !$('magnet').classList.contains('on')), 'magnet snaps to the wick, only nearby, only when on ' + JSON.stringify(mg));
   // automatic Elliott count: rules and Fibo scoring on textbook waves, and one line in the legend
   const ewt = await p.evaluate(() => [ewFit([100, 200, 138.2, 300, 238, 340])?.tool, ewFit([100, 200, 90, 300, 238, 340]), ewFit([100, 200, 150, 400, 180, 330]), // 2 below 0; 4 into 1
-    ewFit([100, 60, 85, 45])?.tool, ewFit([100, 60, 85, 70]), ewFit([100, 200, 138.2, 300, 238])?.tool, ewFit([100, 60, 85, 69.5, 79.2, 73.3])?.tool, ewFit([100, 60, 85, 55, 79.2, 73.3])?.tool, !$('ewAuto').hidden && /^EW อัตโนมัติ/.test($('ewAuto').textContent)]);
+    ewFit([100, 60, 85, 45])?.tool, ewFit([100, 60, 85, 70]), ewFit([100, 200, 138.2, 300, 238])?.tool, ewFit([100, 60, 85, 69.5, 79.2, 73.3])?.tool, ewFit([100, 60, 85, 55, 79.2, 73.3])?.tool, !$('ewAuto').hidden && /^EW: /.test($('ewAuto').textContent)]);
   check(ewt[0] === 'ew5' && ewt[1] === null && ewt[2] === null && ewt[3] === 'ewabc' && ewt[4] === null && ewt[5] === 'ew5' && ewt[6] === 'ewtri' && ewt[7] !== 'ewtri' && ewt[8], 'auto EW: impulse/ABC rules and legend ' + JSON.stringify(ewt));
   await p.click('#ewOn'); await sleep(100);
   check(await p.evaluate(() => $('ewAuto').hidden && !ewAuto()), 'auto EW turns off'); await p.click('#ewOn');
