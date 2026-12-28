@@ -53,7 +53,7 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - Only the best one is shown, and only if its fit is at least 40%: a dashed magenta line plus one legend line with the next step and the invalidation level. Otherwise the legend says nothing fits. It is never saved and never takes a tap.
 
 **Claude's daily count (no API key)**
-- A scheduled cloud session on the owner's Claude plan follows `ai/PLAYBOOK.md` every morning (07:19 Bangkok, Opus 5.6; settings and the attached repository: https://claude.ai/code/routines/trig_01HmBSX7rFyzxSYfpt29JoYQ): counts BTC, writes `ai/latest.json`, appends a forecast to `ai/journal.jsonl`, keeps `ai/LESSONS.md`, pushes `ai/` only. `ai/ew.mjs` fetches prices, settles forecasts on 1H candles and refuses broken files.
+- A scheduled cloud session on the owner's Claude plan follows `ai/PLAYBOOK.md` every morning (07:19 Bangkok, Opus 5.6; settings and the attached repository: https://claude.ai/code/routines/trig_01HmBSX7rFyzxSYfpt29JoYQ): counts every chart on the page (BTC, ETH, SOL, XRP, DOGE, DXY), writes `ai/latest.json`, appends a forecast to `ai/journal.jsonl`, keeps `ai/LESSONS.md`, pushes `ai/` only. `ai/ew.mjs` fetches prices, settles forecasts on 1H candles and refuses broken files.
 - The page reads `ai/latest.json` (`loadAi`), shows one orange line (tap to open) and dashed orange drawings on their own timeframe, and warns once price passes `invalid`. While they show, the automatic count is hidden. "Claude วิเคราะห์" in ƒx turns it off.
 - The record compares hits with a random walk on the same target/stop. Under ~30 settled forecasts it proves nothing.
 - ⋯ → "ถาม Claude เรื่องกราฟนี้" opens claude.ai with the chart written out (`?q=`); the owner presses send.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Tools for the daily Claude analysis. No dependencies; prices come from OKX's public index through curl (it honours the proxy).
-//   node ai/ew.mjs data [BTC-USD]   candles and zigzag pivots to count waves from
+// Tools for the daily Claude analysis. No dependencies; prices come from OKX's public index (DXY: ECB rates) through curl, which honours the proxy.
+//   node ai/ew.mjs data BTC-USD     candles and zigzag pivots to count waves from, one chart at a time
 //   node ai/ew.mjs score            settle open forecasts against real prices, write the record into latest.json
 //   node ai/ew.mjs check            refuse a broken latest.json / journal.jsonl (run before every push)
 //   node ai/ew.mjs test             self-check
@@ -11,12 +11,27 @@ const at = f => new URL(f, import.meta.url), json = f => JSON.parse(readFileSync
 const journal = () => readFileSync(at('journal.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 
+const SYMS = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'DOGE-USD', 'DXY']; // every chart on the page
+const get = u => JSON.parse(execFileSync('curl', ['-sSL', '--max-time', '20', '--retry', '3', u], { encoding: 'utf8' }));
+// DXY as the page builds it (ICE weights on ECB rates): one fixing a day, about 13:15 UTC, so a bar only counts from then
+const DXYW = { EUR: .576, JPY: .136, GBP: .119, CAD: .091, SEK: .042, CHF: .036 };
+function dxy(rates, weekly) {
+  const out = []; let prev;
+  for (const d of Object.keys(rates).sort()) {
+    const c = 50.14348112 * Object.entries(DXYW).reduce((m, [k, w]) => m * rates[d][k] ** w, 1), o = prev ?? c, ms = Date.parse(d); prev = c;
+    const t = weekly ? ms - (new Date(ms).getUTCDay() + 6) % 7 * 864e5 : ms + 13.25 * 36e5, w = out.at(-1);
+    if (weekly && w?.[0] === t) { w[2] = Math.max(w[2], c); w[3] = Math.min(w[3], c); w[4] = c; } else out.push([t, o, Math.max(o, c), Math.min(o, c), c]);
+  }
+  return out;
+}
+
 // closed and running bars, oldest first: [ms, o, h, l, c]
 function candles(sym, bar, since) {
+  if (sym === 'DXY') return dxy(get(`https://api.frankfurter.dev/v1/${iso(since - 5 * 864e5).slice(0, 10)}..?from=USD&to=${Object.keys(DXYW)}`).rates, bar === '1Wutc').filter(r => r[0] >= since);
   let out = [], after = '';
   for (;;) {
     const u = `https://www.okx.com/api/v5/market/history-index-candles?instId=${sym}&bar=${bar}&limit=100${after && '&after=' + after}`;
-    const j = JSON.parse(execFileSync('curl', ['-sS', '--max-time', '20', '--retry', '3', u], { encoding: 'utf8' }));
+    const j = get(u);
     if (j.code !== '0') throw Error(j.msg);
     out.push(...j.data.map(r => r.slice(0, 5).map(Number))); after = j.data.at(-1)?.[0];
     if (!after || +after <= since) return out.filter(r => r[0] >= since).reverse();
@@ -26,10 +41,14 @@ function candles(sym, bar, since) {
 const zigzag = (rows, dev) => { const s = readFileSync(at('../index.html'), 'utf8'), i = s.indexOf('function zigzag('); return Function('rows', s.slice(i, s.indexOf('\nconst fibErr', i)) + ';return zigzag')(rows)(dev); };
 
 function data(sym) {
-  for (const [bar, days, devs] of [['1Wutc', 2600, [.25]], ['1Dutc', 460, [.15, .08]], ['4H', 45, [.045]], ['1H', 12, [.02]]]) {
-    const r = candles(sym, bar, Date.now() - days * 864e5), c = r.at(-1);
-    console.log(`\n## ${sym} ${bar}: ${r.length} bars, last ${iso(c[0])} O ${c[1]} H ${c[2]} L ${c[3]} C ${c[4]}`);
-    for (const d of devs) console.log(`swings >= ${d * 100}% (the last one is still running):\n` + zigzag(r, d).slice(-24).map(p => `  ${iso(r[p.i][0])} ${p.p}`).join('\n'));
+  if (!SYMS.includes(sym)) throw Error('one of ' + SYMS.join(' '));
+  // swing sizes in multiples of the median bar range, so a calm index and a wild coin both show a readable number of swings
+  for (const [bar, days, ks] of [['1Wutc', 2600, [2.5]], ['1Dutc', 460, [4.5, 2.5]], ['4H', 45, [3.5]], ['1H', 12, [3.5]]]) {
+    if (sym === 'DXY' && /H/.test(bar)) continue;
+    const r = candles(sym, bar, Date.now() - days * 864e5), c = r.at(-1), n = v => +v.toFixed(v < 10 ? 5 : 2);
+    const med = r.map(b => (b[2] - b[3]) / b[4]).sort((a, b) => a - b)[r.length >> 1];
+    console.log(`\n## ${sym} ${bar}: ${r.length} bars, last ${iso(c[0])} O ${n(c[1])} H ${n(c[2])} L ${n(c[3])} C ${n(c[4])}`);
+    for (const k of ks) console.log(`swings >= ${(med * k * 100).toFixed(1)}% (the last one is still running):\n` + zigzag(r, med * k).slice(-24).map(p => `  ${iso(r[p.i][0])} ${n(p.p)}`).join('\n'));
   }
 }
 
@@ -58,24 +77,26 @@ function score() {
     if (r) { done[f.id] = r; console.log(`settled ${f.id}: ${r.why} (${r.hit ? 'right' : 'wrong'}) at ${r.at}; said p=${f.p}, random ${base(f).toFixed(2)}`); }
   }
   writeFileSync(at('results.json'), JSON.stringify(done, null, 1) + '\n');
-  const rec = { ...record(all.filter(f => done[f.id]).map(f => ({ ...f, ...done[f.id] }))), open: all.filter(f => !done[f.id]).length };
+  const of = fs => ({ ...record(fs.filter(f => done[f.id]).map(f => ({ ...f, ...done[f.id] }))), open: fs.filter(f => !done[f.id]).length });
+  const rec = { ...of(all), by: Object.fromEntries(SYMS.map(s => [s, of(all.filter(f => f.sym === s))])) };
   if (existsSync(at('latest.json'))) writeFileSync(at('latest.json'), JSON.stringify({ ...json('latest.json'), record: rec }, null, 1) + '\n');
-  console.log('record', JSON.stringify(rec));
+  console.log('record', JSON.stringify({ ...rec, by: undefined }));
 }
 
 const PTS = { trend: 2, hline: 1, fib: 2, fibext: 3, ew5: 6, ewdiag: 6, ewabc: 4, ewtri: 6, ewwxy: 4, ewwxyxz: 6 };
 function badForecast(f) {
-  if (!f.id || !f.sym || !f.why || ![f.entry, f.target, f.invalid, f.p].every(Number.isFinite)) return 'missing field';
+  if (!f.id || !SYMS.includes(f.sym) || !f.why || ![f.entry, f.target, f.invalid, f.p].every(Number.isFinite)) return 'missing field';
   if ((f.target - f.entry) * (f.invalid - f.entry) >= 0) return 'target and invalid must sit on opposite sides of entry';
   if (!(f.p > 0 && f.p < 1)) return 'p must be between 0 and 1';
   if (!(Date.parse(f.by) > Date.parse(f.made))) return 'by must be after made';
 }
-function badCount(c) {
+function badCount(c, sym) {
   if (!c.line || !c.detail || !Number.isFinite(c.confirm) || !Number.isFinite(c.invalid)) return 'line, detail, confirm and invalid are required';
   if (c.line.length > 50) return `line is ${c.line.length} characters, 50 at most: a phone cuts the rest`;
   if (c.detail.length > 220) return `detail is ${c.detail.length} characters, 220 at most: it covers the chart`;
   for (const [tf, ds] of Object.entries(c.drawings || {})) {
     if (!['1H', '4H', '1D', '1W'].includes(tf)) return `unknown timeframe ${tf}`;
+    if (sym === 'DXY' && /H/.test(tf)) return 'DXY has only 1D and 1W';
     if (ds.length > 3) return `${tf}: 3 drawings at most, the chart must stay readable`;
     for (const d of ds) if (d.pts?.length !== PTS[d.tool] || d.pts.some(q => !Number.isFinite(Date.parse(q.t)) || !(q.p > 0))) return `${tf}: bad ${d.tool}`;
   }
@@ -83,7 +104,8 @@ function badCount(c) {
 function check() {
   const l = json('latest.json'), errs = [];
   if (!(Math.abs(Date.now() - Date.parse(l.updated)) < 36e5 * 3)) errs.push('latest.json: updated must be the time of this run (UTC ISO)');
-  for (const [s, c] of Object.entries(l.counts)) { const e = badCount(c); if (e) errs.push(`latest.json ${s}: ${e}`); }
+  for (const s of SYMS) if (!l.counts[s]) errs.push(`latest.json: ${s} is missing`);
+  for (const [s, c] of Object.entries(l.counts)) { const e = SYMS.includes(s) ? badCount(c, s) : 'unknown chart'; if (e) errs.push(`latest.json ${s}: ${e}`); }
   const ids = new Set(); for (const f of journal()) { const e = badForecast(f) || (ids.has(f.id) && 'duplicate id'); ids.add(f.id); if (e) errs.push(`journal ${f.id}: ${e}`); }
   let old = ''; try { old = execFileSync('git', ['show', 'origin/main:ai/journal.jsonl'], { encoding: 'utf8', cwd: at('.').pathname, stdio: ['ignore', 'pipe', 'ignore'] }); } catch {}
   if (!readFileSync(at('journal.jsonl'), 'utf8').startsWith(old)) errs.push('journal.jsonl: past forecasts were changed; only add lines at the end');
@@ -92,7 +114,7 @@ function check() {
 }
 
 function test() {
-  const f = { id: 'x', sym: 'S', why: 'w', made: '2026-01-01T00:00Z', by: '2026-01-02T00:00Z', entry: 100, target: 130, invalid: 90, p: .4 }, T = Date.parse(f.made), H = 36e5, now = T + 5 * H;
+  const f = { id: 'x', sym: 'BTC-USD', why: 'w', made: '2026-01-01T00:00Z', by: '2026-01-02T00:00Z', entry: 100, target: 130, invalid: 90, p: .4 }, T = Date.parse(f.made), H = 36e5, now = T + 5 * H;
   assert.equal(base(f), .25);
   assert.equal(settle(f, [[T - H, 0, 999, 1, 0], [T, 100, 110, 95, 0]], now), null, 'bars before it was made do not count');
   assert.equal(settle(f, [[T, 100, 131, 95, 0]], now).hit, 1);
@@ -103,6 +125,9 @@ function test() {
   assert.equal(record([]).settled, 0);
   assert.ok(badForecast({ ...f, invalid: 140 })); assert.ok(badForecast({ ...f, p: 1 })); assert.equal(badForecast(f), undefined);
   assert.ok(badCount({ line: 'a', detail: 'b', confirm: 1, invalid: 2, drawings: { '4H': [{ tool: 'ew5', pts: [] }] } }));
+  const one = { EUR: 1, JPY: 1, GBP: 1, CAD: 1, SEK: 1, CHF: 1 }, D = dxy({ '2026-01-05': one, '2026-01-06': { ...one, EUR: .5 } });
+  assert.ok(D[0][4] === 50.14348112 && D[1][1] === D[0][4] && Math.abs(D[1][4] - 50.14348112 * .5 ** .576) < 1e-9 && iso(D[1][0]) === '2026-01-06T13:15Z');
+  assert.equal(dxy({ '2026-01-05': one, '2026-01-06': one, '2026-01-12': one }, true).length, 2, 'weeks start Monday');
   assert.equal(zigzag([[0, 1, 100, 99], [1, 1, 120, 110], [2, 1, 115, 90]], .1).length, 3);
   console.log('ok');
 }

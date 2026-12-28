@@ -683,10 +683,10 @@ const aiLines = () => aiCount()?.drawings?.[tfName(cur.bar)] || [];
 function aiNote() {
   const c = aiCount(), el = $('aiNote'); el.hidden = !c;
   if (!c) return;
-  const last = +rows.at(-1)?.[4], when = new Date(ai.updated), r = ai.record, dead = last && (last - c.invalid) * (c.confirm - c.invalid) <= 0, old = Date.now() - when > 2 * 864e5;
+  const last = +rows.at(-1)?.[4], when = new Date(c.updated || ai.updated), r = ai.record?.by?.[cur.instId] || ai.record, all = ai.record, num = v => v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 5 : 2 }), dead = last && (last - c.invalid) * (c.confirm - c.invalid) <= 0, old = Date.now() - when > 2 * 864e5;
   const txt = `Claude ${when.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}: ${dead ? '⚠ ราคาผ่านจุดผิดแล้ว · ' : old ? '⚠ ข้อมูลเก่า · ' : ''}${c.line}`
-    + `\n${c.detail}\nยืนยัน ${c.confirm.toLocaleString()} · นับผิดถ้าผ่าน ${c.invalid.toLocaleString()}`
-    + `\nสถิติ: ${r?.settled ? `ถูก ${r.hits}/${r.settled} (สุ่มจะได้ราว ${r.expected})` : 'ยังไม่มีข้อที่รู้ผล'}${r?.open ? ` · รอผล ${r.open}` : ''}`;
+    + `\n${c.detail}\nยืนยัน ${num(c.confirm)} · นับผิดถ้าผ่าน ${num(c.invalid)}`
+    + `\nสถิติ: ${r?.settled ? `ถูก ${r.hits}/${r.settled} (สุ่มจะได้ราว ${r.expected})` : 'ยังไม่มีข้อที่รู้ผล'}${r?.open ? ` · รอผล ${r.open}` : ''}${all?.by && all.settled ? ` · รวมทุกกราฟ ${all.hits}/${all.settled}` : ''}`;
   if (el.textContent !== txt) el.textContent = txt;
 }
 async function loadAi() {
