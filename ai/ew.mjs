@@ -72,7 +72,8 @@ function badForecast(f) {
 }
 function badCount(c) {
   if (!c.line || !c.detail || !Number.isFinite(c.confirm) || !Number.isFinite(c.invalid)) return 'line, detail, confirm and invalid are required';
-  if (c.line.length > 90) return `line is ${c.line.length} characters, 90 at most: it is one line on a phone`;
+  if (c.line.length > 50) return `line is ${c.line.length} characters, 50 at most: a phone cuts the rest`;
+  if (c.detail.length > 220) return `detail is ${c.detail.length} characters, 220 at most: it covers the chart`;
   for (const [tf, ds] of Object.entries(c.drawings || {})) {
     if (!['1H', '4H', '1D', '1W'].includes(tf)) return `unknown timeframe ${tf}`;
     if (ds.length > 3) return `${tf}: 3 drawings at most, the chart must stay readable`;

@@ -24,13 +24,13 @@ You are the wave analyst for this chart. The owner reads your count on the page,
 ```json
 { "updated": "2026-01-01T00:20Z",
   "counts": { "BTC-USD": {
-    "line": "one Thai line, 90 characters at most: which wave now, and the one level that matters",
-    "detail": "2-4 short Thai sentences: why this count, the rival count, what would settle it",
+    "line": "one Thai line, 50 characters at most: which wave now, and the one level that matters",
+    "detail": "220 characters at most, in Thai: why this count, then the rival count on a new line",
     "confirm": 51060, "invalid": 42460,
     "drawings": { "4H": [ { "tool": "ew5", "pts": [ { "t": "2026-12-05T13:00Z", "p": 40802.6 } ], "text": "(1)" } ] } } } }
 ```
 - `invalid` is the price that kills the count; the page warns by itself once price crosses it. `confirm` is on the other side of price.
-- Drawings: 3 at most per timeframe (`1H`, `4H`, `1D`, `1W`), usually 1–2. Times are the UTC times of the swing. Tools and points: `ew5` 6, `ewdiag` 6, `ewabc` 4, `ewtri` 6, `ewwxy` 4, `ewwxyxz` 6, `fib` 2, `fibext` 3, `hline` 1, `trend` 2.
+- Drawings: 3 at most per timeframe (`1H`, `4H`, `1D`, `1W`), usually 1–2. A phone opens on the last ~50 bars, so the newest drawing on a timeframe must reach into them. Times are the UTC times of the swing. Tools and points: `ew5` 6, `ewdiag` 6, `ewabc` 4, `ewtri` 6, `ewwxy` 4, `ewwxyxz` 6, `fib` 2, `fibext` 3, `hline` 1, `trend` 2.
 - Keep `record` if it is there: `score` writes it.
 
 ## `ai/journal.jsonl`, one line each
