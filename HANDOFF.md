@@ -58,6 +58,11 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - The record compares hits with a random walk on the same target/stop. Under ~30 settled forecasts it proves nothing.
 - ⋯ → "ถาม Claude เรื่องกราฟนี้" opens claude.ai with the chart written out (`?q=`); the owner presses send.
 
+**Android app (`android/`, download: https://stevetar.github.io/crypto-chart/crypto-chart.apk)**
+- A Trusted Web Activity: the phone's browser (Samsung Internet, Chrome) shows the live page as an app, so page changes need no new APK, and login, saved lines and file import are shared with that browser. A plain WebView would break Google login.
+- The address bar disappears only once `https://stevetar.github.io/.well-known/assetlinks.json` exists. That needs a public repository named `stevetar.github.io` holding `android/assetlinks.json` at that path plus an empty `.nojekyll`.
+- Build: `CC_KEYSTORE=… CC_PASS=… gradle :app:assembleRelease` in `android/` (Android SDK 36). The signing key is with the owner, never in this repository; without it no update can install over the app. Raise `versionCode` each time.
+
 **Trades and sync**
 - **Trades:** import Excel/CSV, or link a Google Sheet. The link is polled every 30s; tabs `Journal`, `Crypto`, `Crypto(old)` are read through the gviz CSV endpoint and headers are guessed in Thai or English.
 - **Trade markers:** buy markers are green while still held and red once sold or the target is hit.

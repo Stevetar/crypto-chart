@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.stevetar.cryptochart",
+      "sha256_cert_fingerprints": [
+        "19:97:B4:34:7F:93:13:CB:DE:7E:39:29:77:BF:95:A8:E0:36:D3:FA:45:13:88:32:2A:4E:5B:0C:4F:80:0C:4C"
+      ]
+    }
+  }
+]
