@@ -52,6 +52,12 @@ A TradingView-style BTC/crypto chart in one static page. The owner uses it daily
 - Zigzag pivots at 6 sizes (3–20× the median bar range). Counts are chains of the finest pivots where each leg spans the extremes between its ends, so a count can mix swing sizes (a big wave 2 and a small sub-swing inside 3). A chain ends at the latest pivot of any size. Wave 0 must be a clear turn: no lower low (for an up count) since price was last above wave 1. Stale counts are dropped: the last leg must not be fully undone since, and after a finished 3 price must not have reached wave 1. The legend also names the runner-up (สำรอง). Every chain as an impulse (done, in wave 5, or just after wave 3), a diagonal, a contracting triangle (each leg shorter, C/D/E inside A/B/C), or an ABC where C passes A. An ABC becomes W-X-Y when, at the first smaller size that splits its legs, W has 3 legs and Y has 3 or more (the A of a zigzag splits into 5). Counts that break the hard rules or a truncated 5th are dropped. The rest are scored by log-distance to the usual Fibo ratios.
 - Only the best one is shown, and only if its fit is at least 40%: a dashed magenta line plus one legend line with the next step and the invalidation level. Otherwise the legend says nothing fits. It is never saved and never takes a tap.
 
+**Claude's daily count (no API key)**
+- A scheduled cloud session on the owner's Claude plan follows `ai/PLAYBOOK.md` every morning: counts BTC, writes `ai/latest.json`, appends a forecast to `ai/journal.jsonl`, keeps `ai/LESSONS.md`, pushes `ai/` only. `ai/ew.mjs` fetches prices, settles forecasts on 1H candles and refuses broken files.
+- The page reads `ai/latest.json` (`loadAi`), shows one orange line (tap to open) and dashed orange drawings on their own timeframe, and warns once price passes `invalid`. While they show, the automatic count is hidden. "Claude วิเคราะห์" in ƒx turns it off.
+- The record compares hits with a random walk on the same target/stop. Under ~30 settled forecasts it proves nothing.
+- ⋯ → "ถาม Claude เรื่องกราฟนี้" opens claude.ai with the chart written out (`?q=`); the owner presses send.
+
 **Trades and sync**
 - **Trades:** import Excel/CSV, or link a Google Sheet. The link is polled every 30s; tabs `Journal`, `Crypto`, `Crypto(old)` are read through the gviz CSV endpoint and headers are guessed in Thai or English.
 - **Trade markers:** buy markers are green while still held and red once sold or the target is hit.

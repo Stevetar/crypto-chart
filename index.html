@@ -15,8 +15,10 @@
   #ohlc { font-variant-numeric: tabular-nums; }
   #emaKey { display: flex; gap: 8px; }
   .row { display: flex; gap: 2px 12px; flex-wrap: wrap; }
-  #ewAuto { color: #e040fb; background: none; border: 0; padding: 0; font: inherit; text-align: left; pointer-events: auto; cursor: pointer; align-self: flex-start; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #ewAuto.open { white-space: normal; background: #131722d9; }
+  #aiNote { color: #ffb74d; }
+  #ewAuto { color: #e040fb; }
+  .note { background: none; border: 0; padding: 0; font: inherit; text-align: left; pointer-events: auto; cursor: pointer; align-self: flex-start; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note.open { white-space: pre-line; background: #131722d9; }
   #draw { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; }
   #dtb { position: absolute; z-index: 5; display: flex; gap: 2px; align-items: center; padding: 4px; background: #1e222d; border: 1px solid #363a45; border-radius: 6px; box-shadow: 0 2px 8px #0008; }
   #dtb > * { height: 30px; min-width: 30px; padding: 0 6px; font-size: 13px; }
@@ -78,12 +80,14 @@
       <label title="MACD 12, 26, 9: ดูโมเมนตัมคลื่น 3 และ divergence ของคลื่น 5"><input id="macdOn" type="checkbox"> MACD</label>
       <label><input id="emaOn" type="checkbox" checked> EMA</label>
       <label title="นับคลื่น Elliott อัตโนมัติ: เลือกการนับที่ผ่านกฎและเข้าสัดส่วน Fibo ที่สุด 1 ชุด (เส้นประม่วง ไม่บันทึก)"><input id="ewOn" type="checkbox" checked> EW อัตโนมัติ</label>
+      <label title="การนับคลื่นที่ Claude เขียนให้ทุกวัน (ไม่บันทึกลงเส้นของคุณ)"><input id="aiOn" type="checkbox" checked> Claude วิเคราะห์</label>
       <label title="โชว์หรือซ่อนลูกศรซื้อขายจากชีต"><input id="tradesOn" type="checkbox" checked> ลูกศรซื้อขาย</label>
       <label><input id="log" type="checkbox"> สเกล Log</label>
       <label title="ธีมคลีน: EMA เหลือ 50/200 ไม่มีตาราง ป้ายและเส้นช่วยเล็กและจางลง"><input id="clean" type="checkbox" checked> ธีมคลีน</label>
       <button id="tfAll" type="button" title="เส้นที่ผูกกับกรอบเวลา: โชว์เฉพาะกรอบที่วาด หรือโชว์ทุกกรอบ">เส้น: กรอบนี้</button>
     </div></details>
     <details class="menu" id="more"><summary title="เพิ่มเติม" aria-label="เพิ่มเติม">⋯</summary><div>
+      <button id="askAi" type="button" title="เปิดแชต Claude ของคุณ พร้อมข้อมูลกราฟที่ดูอยู่">ถาม Claude เรื่องกราฟนี้</button>
       <button id="all" type="button">โหลดประวัติทั้งหมด</button>
       <button id="impDraw" type="button" title="วางชุดเส้น (JSON) ลงกราฟเหรียญนี้">นำเข้าเส้น</button>
       <button id="imp" type="button">นำเข้าเทรด</button>
@@ -105,7 +109,7 @@
   <button id="dCopy" type="button" title="ทำซ้ำ (Ctrl+D)" aria-label="ทำซ้ำ">⧉</button>
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
-</div><div id="legend"><div id="ohlc"></div><button id="ewAuto" type="button" aria-expanded="false" hidden></button><div class="row"><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div><span id="status"></span><span id="sheetStatus"></span></div></div><div id="rsiVal"></div><div id="macdVal"></div><div id="cd" hidden></div></div>
+</div><div id="legend"><div id="ohlc"></div><button id="aiNote" class="note" type="button" aria-expanded="false" hidden></button><button id="ewAuto" class="note" type="button" aria-expanded="false" hidden></button><div class="row"><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div><span id="status"></span><span id="sheetStatus"></span></div></div><div id="rsiVal"></div><div id="macdVal"></div><div id="cd" hidden></div></div>
 <footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance) · DXY: คำนวณจากค่าเงินอ้างอิง ECB (Frankfurter)</footer>
 
 <script>
@@ -672,6 +676,23 @@ function ewFit(P) { // P: alternating pivot prices. Returns { tool, n, err } for
   }
   return null;
 }
+// ---- Claude's daily count: a scheduled run on the owner's account writes ai/latest.json (see ai/PLAYBOOK.md), the page only reads it
+let ai = null;
+const aiCount = () => $('aiOn').checked && ai?.counts?.[cur?.instId] || null;
+const aiLines = () => aiCount()?.drawings?.[tfName(cur.bar)] || [];
+function aiNote() {
+  const c = aiCount(), el = $('aiNote'); el.hidden = !c;
+  if (!c) return;
+  const last = +rows.at(-1)?.[4], when = new Date(ai.updated), r = ai.record, dead = last && (last - c.invalid) * (c.confirm - c.invalid) <= 0, old = Date.now() - when > 2 * 864e5;
+  const txt = `Claude ${when.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}: ${dead ? '⚠ ราคาผ่านจุดผิดแล้ว · ' : old ? '⚠ ข้อมูลเก่า · ' : ''}${c.line}`
+    + `\n${c.detail}\nยืนยัน ${c.confirm.toLocaleString()} · นับผิดถ้าผ่าน ${c.invalid.toLocaleString()}`
+    + `\nสถิติ: ${r?.settled ? `ถูก ${r.hits}/${r.settled} (สุ่มจะได้ราว ${r.expected})` : 'ยังไม่มีข้อที่รู้ผล'}${r?.open ? ` · รอผล ${r.open}` : ''}`;
+  if (el.textContent !== txt) el.textContent = txt;
+}
+async function loadAi() {
+  if (!location.protocol.startsWith('http')) return; // a page opened from disk can't fetch it
+  try { const r = await fetch('ai/latest.json', { cache: 'no-cache' }); if (r.ok) { ai = await r.json(); redraw(); } } catch {}
+}
 let ewKey = '', ewBest = null, ewAlt = null;
 // every alternating chain of n pivots that ends at the latest one, where each leg runs from the low to the high (or back) of
 // everything between its ends, so swings of different sizes can make one count (a big wave 2, a small sub-swing inside 3)
@@ -698,7 +719,8 @@ function clean0([p0, p1]) {
 }
 const EWNAME = (t, n) => ({ ew5: ['', '', '', '', 'จบคลื่น 3', 'คลื่น 5', 'Impulse'][n], ewdiag: 'Diagonal', ewtri: 'Triangle', ewabc: 'ABC', ewwxy: 'WXY' })[t];
 function ewAuto() {
-  const on = $('ewOn').checked && rows.length > 30, key = on && `${cur.instId}${cur.bar}${rows.length}${rows[0][0]}${rows.at(-1)[2]}${rows.at(-1)[3]}`;
+  const on = $('ewOn').checked && !aiLines().length && rows.length > 30, // one count at a time: Claude's, else the automatic one
+    key = on && `${cur.instId}${cur.bar}${rows.length}${rows[0][0]}${rows.at(-1)[2]}${rows.at(-1)[3]}`;
   if (key === ewKey) return ewBest;
   ewKey = key; ewBest = ewAlt = null;
   if (on) {
@@ -751,6 +773,8 @@ function paint() {
   const T = barTimes();
   const list = drawings.map((d, i) => ({ ...d, picked: i === sel }));
   if (pending) list.push({ tool: pending.tool, pts: hover ? [...pending.pts, hover] : pending.pts, picked: true });
+  aiNote();
+  toDrawings(aiLines()).forEach(l => { const d = { color: '#ffb74d', style: 'dash', width: 1.5, ...l }, ge = geom(d, T, w); if (ge) shape(g, d, ge, w); });
   const ew = ewAuto(); // first, so it stays under my own lines; not in drawings, so it never takes a tap
   if (ew) { const d = { tool: ew.tool, pts: ew.w.map(p => ({ t: toCandle(rows[p.i]).time, p: p.p })), color: '#e040fb', style: 'dash', width: 1.2 }, ge = geom(d, T, w); if (ge) shape(g, d, ge, w); }
   let box = null;
@@ -917,7 +941,7 @@ function hitTest(x, y, touch) {
 // starting on a line still move the chart. A second finger cancels a drag.
 let tap = null;
 function grab(e) {
-  if (pending || (e.button ?? 0) !== 0 || e.target.closest?.('#dtb, #ewAuto')) return;
+  if (pending || (e.button ?? 0) !== 0 || e.target.closest?.('#dtb, .note')) return;
   const touch = e.pointerType === 'touch' || !!e.touches;
   if (touch && (e.touches?.length > 1 || (e.type === 'pointerdown' && (drag || tap)))) { // pinch
     if (drag) { drawings[drag.i].pts = drag.orig; drag = null; redraw(); }
@@ -987,8 +1011,9 @@ $('undo').onclick = () => { if (pending?.pts.length) { pending.pts.pop(); redraw
 // a point's time: 'YYYY-MM-DD' / ISO string (UTC) or chart time
 const toTime = t => typeof t === 'string' ? Date.parse(t) / 1000 + TZ : +t;
 // add drawings from JSON: [{ tool, pts: [{ t, p }], color, text, ... }]; returns how many were added
+const toDrawings = list => [].concat(list).filter(d => d.pts?.length === TOOLS[d.tool]).map(d => ({ ...d, tf: d.tf === 'all' ? undefined : ({ '1D': '1Dutc', '1W': '1Wutc' })[d.tf] || d.tf || cur.bar, pts: d.pts.map(q => ({ t: toTime(q.t), p: +q.p })) }));
 function addDrawings(list) {
-  const add = [].concat(list).filter(d => d.pts?.length === TOOLS[d.tool]).map(d => ({ ...d, tf: d.tf === 'all' ? undefined : ({ '1D': '1Dutc', '1W': '1Wutc' })[d.tf] || d.tf || cur.bar, pts: d.pts.map(q => ({ t: toTime(q.t), p: +q.p })) }));
+  const add = toDrawings(list);
   add.forEach(d => d.tf === undefined && delete d.tf);
   if (!add.length || add.some(d => d.pts.some(q => !isFinite(q.t) || !isFinite(q.p)))) throw Error('ไม่พบเส้นที่ใช้ได้');
   drawings.push(...add); sel = -1; saveDrawings();
@@ -1081,7 +1106,15 @@ $('tfs').append(...[...$('bar').options].map(o => { const b = document.createEle
 const closeMenus = keep => document.querySelectorAll('.menu[open]').forEach(m => { if (m !== keep) m.open = false; });
 addEventListener('pointerdown', e => closeMenus(e.target.closest?.('.menu')), true);
 $('more').addEventListener('click', e => { if (e.target.closest('button')) closeMenus(); });
-$('ewAuto').onclick = () => $('ewAuto').setAttribute('aria-expanded', $('ewAuto').classList.toggle('open'));
+document.querySelectorAll('.note').forEach(n => n.onclick = () => n.setAttribute('aria-expanded', n.classList.toggle('open')));
+$('aiOn').checked = pref('aiOn', true);
+$('aiOn').onchange = e => { setPref('aiOn', e.target.checked); redraw(); };
+// opens the owner's own Claude chat with the chart written out; nothing is sent until they press send there
+const askText = () => { const pv = rows.length > 30 ? zigzag(3 * (rows.map(r => (r[2] - r[3]) / r[4]).sort((a, b) => a - b)[rows.length >> 1] || .01)).slice(-14) : [];
+  return `ช่วยนับ Elliott Wave ของ ${cur.instId} กรอบ ${tfName(cur.bar)} ให้หน่อย ราคาล่าสุด ${rows.at(-1)?.[4]}\nจุดกลับตัวล่าสุด (UTC):\n${pv.map(q => iso(+rows[q.i][0]) + ' ' + (+q.p.toFixed(5))).join('\n')}\n`
+    + (aiCount() ? `การนับล่าสุดของคุณ: ${aiCount().line}\n` : '') + 'บอกการนับหลัก แบบสำรอง จุดยืนยัน และจุดที่ทำให้นับผิด'; };
+const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
+$('askAi').onclick = () => open('https://claude.ai/new?q=' + encodeURIComponent(askText()), '_blank', 'noopener');
 $('sync').onclick = async () => {
   if (!fdb) return;
   const auth = firebase.auth();
@@ -1091,6 +1124,7 @@ $('sync').onclick = async () => {
   catch (e) { if (/popup/.test(e.code)) auth.signInWithRedirect(provider); else $('sheetStatus').textContent = 'Login ไม่สำเร็จ: ' + e.message; } // popup blocked on some phones -> full-page redirect
 };
 load();
+loadAi();
 pullSheet();
 initCloud();
 </script>

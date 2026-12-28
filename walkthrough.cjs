@@ -336,6 +336,18 @@ async function run(name, opts) {
     const hit = await p.evaluate(() => { const g = geom(drawings[0], barTimes(), chart.timeScale().width()); const [a, b] = g.segs[5]; return hitTest((a.x + b.x) / 2, a.y); });
     check(hit && hit.i === 0, 'clicking a fib level line selects the fib');
   }
+  // Claude's count: one line, its own drawing on its timeframe instead of the automatic one, a warning past the invalidation, never saved
+  const own = await p.evaluate(() => JSON.stringify(drawings));
+  await p.evaluate(() => { const L = +rows.at(-1)[4], t = k => new Date(+rows.at(-k)[0]).toISOString();
+    ai = { updated: new Date().toISOString(), record: { settled: 4, hits: 3, expected: 1.8, open: 1 }, counts: { [cur.instId]: { line: 'กำลังทำคลื่น (3) ขาขึ้น ต้องผ่านยอดเดิมก่อน ' + '<b>x</b>'.repeat(4), detail: 'ขึ้น 5 ลง 3', confirm: L * 1.1, invalid: L * .9, drawings: { [tfName(cur.bar)]: [{ tool: 'ewabc', pts: [[60, 1.02], [45, .97], [30, 1], [15, .95]].map(([k, m]) => ({ t: t(k), p: L * m })) }] } } } }; redraw(); });
+  await sleep(200); await p.screenshot({ path: `${out}/${name}-11-claude.png` });
+  const cl = () => p.evaluate(() => ({ h: $('aiNote').offsetHeight, txt: $('aiNote').textContent, tags: $('aiNote').children.length, ew: $('ewAuto').hidden }));
+  const c1 = await cl(); await p.click('#aiNote'); const c2 = await cl(); await p.click('#aiNote');
+  await p.evaluate(() => { ai.counts[cur.instId].invalid = +rows.at(-1)[4] * 1.01; redraw(); }); await sleep(150); const c3 = await cl();
+  check(c1.h < 22 && c2.h > 40 && /3\/4/.test(c1.txt) && c1.tags === 0 && c1.ew && !/⚠/.test(c1.txt) && /⚠ ราคาผ่านจุดผิด/.test(c3.txt) && await p.evaluate(o => JSON.stringify(drawings) === o, own), `Claude's count: one line, opens on a tap, warns, not saved (${c1.h} → ${c2.h})`);
+  await p.click('#aiOn'); await sleep(150);
+  check((await p.evaluate(() => $('aiNote').hidden && !$('ewAuto').hidden)) && /BTC-USD|DXY|DOGE/.test(await p.evaluate(() => askText())), 'Claude box turns it off and the automatic count returns');
+  await p.click('#aiOn'); await p.evaluate(() => { ai = null; redraw(); });
   // Long / Short: side from the stop, R:R from the target
   const pi = await p.evaluate(() => [posInfo([100, 90, 130]), posInfo([100, 110, 80]), posInfo([100, 90, 95])].map(x => x.side + ' ' + x.rr));
   check(pi.join() === 'Long 3,Short 2,Long -0.5', 'Long/Short side and R:R ' + pi);
