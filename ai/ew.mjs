@@ -2,6 +2,7 @@
 // Tools for the daily Claude analysis. No dependencies; prices come from OKX's public index (DXY: ECB rates) through curl, which honours the proxy.
 //   node ai/ew.mjs data BTC-USD     candles and zigzag pivots to count waves from, one chart at a time
 //   node ai/ew.mjs score            settle open forecasts against real prices, write the record into latest.json
+//   node ai/ew.mjs fib              rules and Fibonacci ratios of every wave drawn in latest.json
 //   node ai/ew.mjs check            refuse a broken latest.json / journal.jsonl (run before every push)
 //   node ai/ew.mjs test             self-check
 import { execFileSync } from 'node:child_process';
@@ -37,8 +38,10 @@ function candles(sym, bar, since) {
     if (!after || +after <= since) return out.filter(r => r[0] >= since).reverse();
   }
 }
-// the page's own zigzag, so Claude and the chart see the same swings
-const zigzag = (rows, dev) => { const s = readFileSync(at('../index.html'), 'utf8'), i = s.indexOf('function zigzag('); return Function('rows', s.slice(i, s.indexOf('\nconst fibErr', i)) + ';return zigzag')(rows)(dev); };
+// the page's own zigzag and wave rules, so Claude and the chart judge the same way
+const page = (from, to, name, rows) => { const s = readFileSync(at('../index.html'), 'utf8'), i = s.indexOf(from); return Function('rows', s.slice(i, s.indexOf(to, i)) + ';return ' + name)(rows); };
+const zigzag = (rows, dev) => page('function zigzag(', '\nconst fibErr', 'zigzag', rows)(dev);
+const [elliottIssues, diagonalIssues] = page('function elliottIssues(', '\n// close of the bar', '[elliottIssues, diagonalIssues]');
 
 // the whole weekly history the page can show: OKX's index, continued back on Binance (USDT) like the page does
 function weekly(sym) {
@@ -97,17 +100,43 @@ function badForecast(f) {
   if (!(f.p > 0 && f.p < 1)) return 'p must be between 0 and 1';
   if (!(Date.parse(f.by) > Date.parse(f.made))) return 'by must be after made';
 }
+// Every wave length in one measure per chart, never the one that happens to fit: % (log) for the coins, points for DXY
+const scale = (d, sym) => d.pts.map(q => sym === 'DXY' ? q.p : Math.log(q.p));
+const LEGS = { ew5: ['53535'], ewdiag: ['33333', '53535'], ewabc: ['535', '335'], ewwxy: ['333'], ewtri: ['33333'], ewwxyxz: ['33333'] };
+function badWave(d, sym, legsNeeded) {
+  if (!LEGS[d.tool]) return;
+  const P = scale(d, sym), s = P[1] > P[0] ? 1 : -1, L = i => Math.abs(P[i] - P[i - 1]), past = (a, b) => (P[a] - P[b]) * s > 0;
+  const hard = d.tool === 'ew5' ? elliottIssues(P) : d.tool === 'ewdiag' ? diagonalIssues(P)
+    : d.tool === 'ewtri' && (past(3, 1) || past(2, 4) || past(5, 3)) ? ['สามเหลี่ยมไม่หุบ'] : [];
+  if (hard.length) return hard.join(', ');
+  if (d.legs == null && !legsNeeded) return;
+  const g = String(d.legs ?? '').replaceAll('-', '');
+  if (!LEGS[d.tool].some(x => g.length === x.length && [...g].every((c, i) => c === '?' || c === x[i]))) return `legs "${d.legs ?? ''}" must fit ${LEGS[d.tool].map(x => [...x].join('-')).join(' or ')}, ? for a leg not checked`;
+  if (d.tool === 'ewabc' && g[0] === '5' && !past(2, 0)) return 'B passes the start of a zigzag (5-3-5): a flat or a W-X-Y';
+  if (d.tool === 'ewabc' && g[0] === '3' && L(2) < L(1) * .9) return 'B of a flat (3-3-5) must take back 90% of A';
+}
+// Fibonacci ratios of a drawn wave, with the nearest usual ratio and "off" when it is more than 10% away
+function fibs(d, sym) {
+  const P = scale(d, sym), L = i => Math.abs(P[i] - P[i - 1]), B = [.382, .5, .618, .786], C = [.618, 1, 1.618];
+  const T = { ew5: [['2/1', 2, 1, B], ['3/1', 3, 1, [1, 1.618, 2.618]], ['4/3', 4, 3, [.236, .382, .5]], ['5/1', 5, 1, C]], ewabc: [['B/A', 2, 1, [...B, 1, 1.236]], ['C/A', 3, 1, C]], ewwxy: [['X/W', 2, 1, [...B, 1]], ['Y/W', 3, 1, C]] };
+  T.ewdiag = [['2/1', 2, 1, [.618, .786]], ['3/1', 3, 1, [.618, .786]], ['4/3', 4, 3, [.618, .786]], ['5/3', 5, 3, [.618, .786]]]; T.ewtri = [2, 3, 4, 5].map(i => [' ABCDE'[i] + '/' + ' ABCDE'[i - 1], i, i - 1, [.618, .786]]); T.ewwxyxz = [...T.ewwxy, ['X2/Y', 4, 3, B], ['Z/W', 5, 1, C]];
+  return (T[d.tool] || []).map(([name, i, j, F]) => { const x = L(i) / L(j), f = F.reduce((a, b) => Math.abs(b - x) < Math.abs(a - x) ? b : a); return `${name} ${x.toFixed(2)} ${Math.abs(x / f - 1) <= .1 ? '~' + f : 'off (' + f + ')'}`; });
+}
+const fib = () => { for (const [s, c] of Object.entries(json('latest.json').counts)) for (const [tf, ds] of Object.entries(c.drawings)) for (const d of ds) if (LEGS[d.tool])
+  console.log(`${s} ${tf} ${d.tool} "${d.text || ''}" legs ${d.legs || '-'} [${s === 'DXY' ? 'points' : '%'}]: ${fibs(d, s).join(' | ')} | ${badWave(d, s, tf === '1W') || 'rules ok'}`); };
 function badCount(c, sym, old) {
   if (!c.line || !c.detail || !Number.isFinite(c.confirm) || !Number.isFinite(c.invalid)) return 'line, detail, confirm and invalid are required';
   if (c.line.length > 50) return `line is ${c.line.length} characters, 50 at most: a phone cuts the rest`;
   if (c.detail.length > 220) return `detail is ${c.detail.length} characters, 220 at most: it covers the chart`;
+  const waves = x => JSON.stringify(x.drawings['1W'].map(d => [d.tool, d.pts])); // legs and text may be filled in later
   if (!c.drawings?.['1W']?.length) return 'a 1W drawing is required: the weekly count is the main one';
-  if (old?.drawings?.['1W'] && JSON.stringify(old.drawings['1W']) !== JSON.stringify(c.drawings['1W']) && !c.weeklyChange) return 'the 1W count changed: say why in weeklyChange';
+  if (old?.drawings?.['1W'] && waves(old) !== waves(c) && !c.weeklyChange) return 'the 1W count changed: say why in weeklyChange';
   for (const [tf, ds] of Object.entries(c.drawings)) {
     if (!['4H', '1D', '1W'].includes(tf)) return `unknown timeframe ${tf}`;
     if (sym === 'DXY' && /H/.test(tf)) return 'DXY has only 1D and 1W';
     if (ds.length > 3) return `${tf}: 3 drawings at most, the chart must stay readable`;
     for (const d of ds) if (d.pts?.length !== PTS[d.tool] || d.pts.some(q => !Number.isFinite(Date.parse(q.t)) || !(q.p > 0))) return `${tf}: bad ${d.tool}`;
+    for (const d of ds) { const e = badWave(d, sym, tf === '1W'); if (e) return `${tf} ${d.tool} "${d.text || ''}": ${e}`; }
   }
 }
 function check() {
@@ -139,10 +168,16 @@ function test() {
   const w = { line: 'a', detail: 'b', confirm: 1, invalid: 2, drawings: { '1W': [{ tool: 'trend', pts: [{ t: '2026-01-01', p: 1 }, { t: '2026-01-02', p: 2 }] }] } }, w2 = structuredClone(w); w2.drawings['1W'][0].pts[1].p = 3;
   assert.equal(badCount(w, 'DXY'), undefined); assert.match(badCount({ ...w, drawings: {} }, 'DXY'), /1W/);
   assert.match(badCount(w2, 'DXY', w), /weeklyChange/); assert.equal(badCount({ ...w2, weeklyChange: 'x' }, 'DXY', w), undefined);
+  const W = (tool, legs, ...p) => ({ tool, legs, pts: p.map(x => ({ t: '2026-01-01', p: x })) }), bad = (...a) => badWave(W(...a), 'DXY', true);
+  assert.equal(bad('ew5', '5-3-5-3-5', 10, 20, 15, 35, 25, 40), undefined);
+  assert.match(bad('ew5', '?????', 10, 20, 9, 35, 25, 40), /คลื่น 2/); assert.match(bad('ew5', '?????', 10, 20, 15, 35, 19, 40), /คลื่น 4/); assert.match(bad('ew5', '?????', 10, 30, 20, 38, 31, 60), /คลื่น 3/);
+  assert.equal(bad('ewabc', '5-3-?', 10, 20, 15, 25), undefined); assert.match(bad('ewabc', '5-3-5', 10, 20, 9, 25), /zigzag/); assert.match(bad('ewabc', '3-3-5', 10, 20, 15, 25), /90%/);
+  assert.match(bad('ewabc', undefined, 10, 20, 15, 25), /legs/); assert.match(bad('ewwxy', '5-3-5', 10, 20, 15, 25), /legs/); assert.match(bad('ewtri', '33333', 10, 20, 12, 21, 13, 17), /สามเหลี่ยม/); assert.equal(bad('ewtri', '33333', 10, 20, 12, 18, 13, 17), undefined);
+  assert.deepEqual(fibs(W('ewwxy', '', 100, 50, 75, 37.5), 'BTC-USD'), ['X/W 0.58 ~0.618', 'Y/W 1.00 ~1']); assert.equal(fibs(W('ewwxy', '', 100, 50, 75, 37.5), 'DXY')[1], 'Y/W 0.75 off (0.618)');
   const one = { EUR: 1, JPY: 1, GBP: 1, CAD: 1, SEK: 1, CHF: 1 }, D = dxy({ '2026-01-05': one, '2026-01-06': { ...one, EUR: .5 } });
   assert.ok(D[0][4] === 50.14348112 && D[1][1] === D[0][4] && Math.abs(D[1][4] - 50.14348112 * .5 ** .576) < 1e-9 && iso(D[1][0]) === '2026-01-06T13:15Z');
   assert.equal(dxy({ '2026-01-05': one, '2026-01-06': one, '2026-01-12': one }, true).length, 2, 'weeks start Monday');
   assert.equal(zigzag([[0, 1, 100, 99], [1, 1, 120, 110], [2, 1, 115, 90]], .1).length, 3);
   console.log('ok');
 }
-({ data: () => data(process.argv[3] || 'BTC-USD'), score, check, test }[process.argv[2]] || (() => { console.error('data | score | check | test'); process.exit(2); }))();
+({ data: () => data(process.argv[3] || 'BTC-USD'), score, fib, check, test }[process.argv[2]] || (() => { console.error('data | score | fib | check | test'); process.exit(2); }))();
