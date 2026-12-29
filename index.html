@@ -238,7 +238,7 @@ function parseTrades(table) {
 
 function marks() {
   const base = cur?.instId.split('-')[0], out = [];
-  if (localStorage.getItem('tradesOn') === '0') return markersApi.setMarkers([]); // hidden by the ซื้อขาย box
+  if (cur?.instId === 'DXY' || localStorage.getItem('tradesOn') === '0') return markersApi.setMarkers([]); // hidden by the ซื้อขาย box
   for (const t of trades) {
     if (t.sym && !t.sym.includes(base)) continue; // no symbol column = show on every chart
     let lo = 0, hi = rows.length - 1, i = -1;      // the bar containing the trade: last bar starting at or before it
@@ -632,7 +632,8 @@ const barLeft = (openMs, bar, now = Date.now()) => +openMs + BAR_MS[bar] - now;
 function showCountdown() {
   const el = $('cd'), last = rows.at(-1);
   const y = last && series.priceToCoordinate(+last[4]);
-  el.hidden = y == null || !BAR_MS[cur?.bar] || y < 0 || y > chart.panes()[0].getHeight();
+  el.hidden = y == null || barLeft(last[0], cur?.bar) <= 0 || // e.g. DXY over a weekend: no bar is running
+    !BAR_MS[cur?.bar] || y < 0 || y > chart.panes()[0].getHeight();
   if (el.hidden) return;
   el.textContent = fmtLeft(barLeft(last[0], cur.bar));
   el.style.background = +last[4] >= +last[1] ? '#26a69a' : '#ef5350'; // same colour as the price label above it
@@ -679,7 +680,9 @@ function ewFit(P) { // P: alternating pivot prices. Returns { tool, n, err } for
 // ---- Claude's daily count: a scheduled run on the owner's account writes ai/latest.json (see ai/PLAYBOOK.md), the page only reads it
 let ai = null;
 const aiCount = () => $('aiOn').checked && ai?.counts?.[cur?.instId] || null;
-const aiLines = () => aiCount()?.drawings?.[tfName(cur.bar)] || [];
+// on 1D zoomed out over ~2 years the weekly waves are the readable ones, so those show instead
+const aiLines = () => { const d = aiCount()?.drawings, v = cur.bar === '1Dutc' && chart.timeScale().getVisibleLogicalRange();
+  return (v && v.to - v.from > 700 && d?.['1W'] || d?.[tfName(cur.bar)] || []).map(l => ({ ...l, tf: cur.bar })); };
 function aiNote() {
   const c = aiCount(), el = $('aiNote'); el.hidden = !c;
   if (!c) return;

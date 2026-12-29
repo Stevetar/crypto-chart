@@ -347,7 +347,11 @@ async function run(name, opts) {
   check(c1.h < 22 && c2.h > 40 && /3\/4/.test(c1.txt) && c1.tags === 0 && c1.ew && !/⚠/.test(c1.txt) && /⚠ ราคาผ่านจุดผิด/.test(c3.txt) && await p.evaluate(o => JSON.stringify(drawings) === o, own), `Claude's count: one line, opens on a tap, warns, not saved (${c1.h} → ${c2.h})`);
   await p.click('#aiOn'); await sleep(150);
   check((await p.evaluate(() => $('aiNote').hidden && !$('ewAuto').hidden)) && /BTC-USD|DXY|DOGE/.test(await p.evaluate(() => askText())), 'Claude box turns it off and the automatic count returns');
-  await p.click('#aiOn'); await p.evaluate(() => { ai = null; redraw(); });
+  await p.click('#aiOn');
+  const zo = await p.evaluate(async () => { const c = ai.counts[cur.instId], was = cur.bar; c.drawings = { '1W': [{ tool: 'ew5', pts: [], text: 'W' }], '1D': [{ tool: 'ewabc', pts: [], text: 'D' }] }; cur.bar = '1Dutc';
+    const at = async n => { chart.timeScale().setVisibleLogicalRange({ from: 0, to: n }); await sleep(120); return aiLines()[0].text; }; const r = [await at(200), await at(1500)]; cur.bar = was; return r.join(); });
+  check(zo === 'D,W', "1D shows Claude's daily waves, and the weekly ones when zoomed far out: " + zo);
+  await p.evaluate(() => { ai = null; redraw(); });
   // Long / Short: side from the stop, R:R from the target
   const pi = await p.evaluate(() => [posInfo([100, 90, 130]), posInfo([100, 110, 80]), posInfo([100, 90, 95])].map(x => x.side + ' ' + x.rr));
   check(pi.join() === 'Long 3,Short 2,Long -0.5', 'Long/Short side and R:R ' + pi);
