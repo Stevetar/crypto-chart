@@ -142,6 +142,8 @@ function daily(sym) {
     out = out.concat(p); if (p.length < 1000) return out; from = p.at(-1)[0] + 1;
   }
 }
+// the division the pattern allows at these prices (e.g. no flat when B is shallow) that disagrees with the fewest legs
+const bestLegs = (d, sym, got) => LEGS[d.tool].filter(x => !badWave({ ...d, legs: x }, sym, true)).map(x => [x, got.filter((n, i) => n !== '?' && n !== x[i]).length]).sort((a, b) => a[1] - b[1])[0]?.[0] || LEGS[d.tool][0];
 // writes `legs` of every 1W wave into latest.json, so the digits come from one yardstick and never from the pattern's name
 function legs() {
   const l = json('latest.json');
@@ -154,10 +156,10 @@ function legs() {
         r.forEach((k, j) => { if (k[0] >= t && k[0] < t + 7 * 864e5 && (b < 0 || (hi ? k[2] > r[b][2] : k[3] < r[b][3]))) b = j; }); return b; });
       const got = I.slice(1).map((e, i) => { const up = d.pts[i + 1].p > d.pts[i].p;
         return I[i] < 0 || e < 0 ? { n: '?', why: 'no daily bars' } : divides(r.slice(I[i], e + 1).map(k => up ? [f(k[2]), f(k[3])] : [-f(k[3]), -f(k[2])])); });
-      const pick = LEGS[d.tool].map(x => got.map((g, i) => g.n === x[i] ? g.n : '?')).sort((a, b) => a.filter(x => x === '?').length - b.filter(x => x === '?').length);
-      d.legs = (pick.find(p => !badWave({ ...d, legs: p.join('-') }, s, true)) || got.map(() => '?')).join('-');
+      const want = bestLegs(d, s, got.map(g => g.n));
+      d.legs = got.map((g, i) => g.n === want[i] ? g.n : '?').join('-');
       console.log(`${s} ${d.tool} "${d.text || ''}" legs ${d.legs}`);
-      got.forEach((g, i) => console.log(`  ${d.pts[i].p} > ${d.pts[i + 1].p}: reads as ${g.n} (${g.why})${(g.at || []).map(x => ` ${iso(r[I[i] + x.a][0]).slice(0, 10)}..${iso(r[I[i] + x.b][0]).slice(0, 10)}`)}${g.n !== '?' && !LEGS[d.tool].some(x => x[i] === g.n) ? '  <-- AGAINST this pattern' : ''}`));
+      got.forEach((g, i) => console.log(`  ${d.pts[i].p} > ${d.pts[i + 1].p}: reads as ${g.n} (${g.why})${(g.at || []).map(x => ` ${iso(r[I[i] + x.a][0]).slice(0, 10)}..${iso(r[I[i] + x.b][0]).slice(0, 10)}`)}${g.n !== '?' && g.n !== want[i] ? '  <-- AGAINST this pattern' : ''}`));
     }
   }
   writeFileSync(at('latest.json'), JSON.stringify(l, null, 1) + '\n');
@@ -222,6 +224,7 @@ function test() {
   assert.match(bad('ewabc', undefined, 10, 20, 15, 25), /legs/); assert.match(bad('ewwxy', '5-3-5', 10, 20, 15, 25), /legs/); assert.match(bad('ewtri', '33333', 10, 20, 12, 21, 13, 17), /สามเหลี่ยม/); assert.equal(bad('ewtri', '33333', 10, 20, 12, 18, 13, 17), undefined);
   const path = (...p) => p.slice(1).flatMap((b, i) => Array.from({ length: 5 }, (_, j) => p[i] + (b - p[i]) * (j + 1) / 5)).map(x => [x, x]), reads = (...p) => divides([[p[0], p[0]], ...path(...p)]).n;
   assert.equal(reads(0, 10, 5, 30, 23, 40), '5'); assert.equal(reads(0, 20, 8, 30), '3', 'one pullback'); assert.equal(reads(0, 20, 10, 25, 15, 40), '3', '4 enters 1'); assert.equal(reads(0, 10, 0, 20).length, 1); assert.equal(divides([[1, 0], [2, 1]]).n, '?');
+  assert.equal(bestLegs(W('ewabc', '', 10, 20, 15, 25), 'DXY', ['3', '3', '5']), '535', 'B too shallow for a flat'); assert.equal(bestLegs(W('ewabc', '', 10, 20, 10.5, 25), 'DXY', ['3', '3', '5']), '335');
   assert.deepEqual(fibs(W('ewwxy', '', 100, 50, 75, 37.5), 'BTC-USD'), ['X/W 0.58 ~0.618', 'Y/W 1.00 ~1']); assert.equal(fibs(W('ewwxy', '', 100, 50, 75, 37.5), 'DXY')[1], 'Y/W 0.75 off (0.618)');
   const one = { EUR: 1, JPY: 1, GBP: 1, CAD: 1, SEK: 1, CHF: 1 }, D = dxy({ '2026-01-05': one, '2026-01-06': { ...one, EUR: .5 } });
   assert.ok(D[0][4] === 50.14348112 && D[1][1] === D[0][4] && Math.abs(D[1][4] - 50.14348112 * .5 ** .576) < 1e-9 && iso(D[1][0]) === '2026-01-06T13:15Z');
