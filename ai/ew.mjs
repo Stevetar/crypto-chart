@@ -2,6 +2,7 @@
 // Tools for the daily Claude analysis. No dependencies; prices come from OKX's public index (DXY: ECB rates) through curl, which honours the proxy.
 //   node ai/ew.mjs data BTC-USD     candles and zigzag pivots to count waves from, one chart at a time
 //   node ai/ew.mjs score            settle open forecasts against real prices, write the record into latest.json
+//   node ai/ew.mjs legs             how each 1W wave divides inside (3 or 5) on daily bars; fills in `legs`
 //   node ai/ew.mjs fib              rules and Fibonacci ratios of every wave drawn in latest.json
 //   node ai/ew.mjs check            refuse a broken latest.json / journal.jsonl (run before every push)
 //   node ai/ew.mjs test             self-check
@@ -115,6 +116,52 @@ function badWave(d, sym, legsNeeded) {
   if (d.tool === 'ewabc' && g[0] === '5' && !past(2, 0)) return 'B passes the start of a zigzag (5-3-5): a flat or a W-X-Y';
   if (d.tool === 'ewabc' && g[0] === '3' && L(2) < L(1) * .9) return 'B of a flat (3-3-5) must take back 90% of A';
 }
+// How one leg divides, from the bars inside it. m: [[high, low], ...] in the chart's measure, turned so the leg goes up.
+// The two biggest pullbacks are taken as waves 2 and 4: like in size and the rules hold = 5; one dwarfs the other, or no pair makes a clean five = 3; else ?
+// ponytail: one degree only. An extended wave can hide the real 2 or 4, and a random walk still reads 5 about 30% of the time: a filter, not proof.
+function divides(m) {
+  if (m.length < 8) return { n: '?', why: `only ${m.length} bars` };
+  const pull = (a, b) => { let hi = a, best = { d: 0 }; for (let i = a + 1; i <= b; i++) { const d = m[hi][0] - m[i][1]; if (d > best.d) best = { d, a: hi, b: i }; if (m[i][0] > m[hi][0]) hi = i; } return best; };
+  const E = m.length - 1, one = pull(0, E); if (!one.d) return { n: '?', why: 'no pullback' };
+  const two = [pull(0, one.a), pull(one.b, E)].sort((x, y) => y.d - x.d)[0], k = two.d / one.d;
+  const at2 = [one, two].filter(x => x.d).sort((x, y) => x.a - y.a), sizes = `second pullback ${k.toFixed(2)} of the biggest`;
+  if (k < .382) return { n: '3', why: sizes, at: at2 };
+  const bad = elliottIssues([m[0][1], ...at2.flatMap(x => [m[x.a][0], m[x.b][1]]), m[E][0]]);
+  if (bad.length) { // the biggest pullback with any other sizeable one: if some pair makes a clean five, the leg can be read both ways
+    const all = (a, b) => { const x = pull(a, b); return x.d >= one.d * .382 ? [x, ...all(a, x.a), ...all(x.b, b)] : []; };
+    const five = [...all(0, one.a), ...all(one.b, E)].some(x => !elliottIssues([m[0][1], ...[one, x].sort((p, q) => p.a - q.a).flatMap(q => [m[q.a][0], m[q.b][1]]), m[E][0]]).length);
+    return five ? { n: '?', why: 'can be 3 or 5', at: at2 } : { n: '3', why: bad.some(b => b.includes('ทับ')) ? 'wave 4 would enter wave 1' : 'no clean five', at: at2 };
+  }
+  return { n: k >= .5 ? '5' : '?', why: sizes, at: at2 };
+}
+// daily bars over the whole history (coins: Binance USDT, 1000 a call)
+function daily(sym) {
+  if (sym === 'DXY') return candles(sym, '1Dutc', Date.parse('1999-01-04'));
+  for (let out = [], from = 0; ;) {
+    const p = get(`https://data-api.binance.vision/api/v3/klines?symbol=${sym.split('-')[0]}USDT&interval=1d&limit=1000&startTime=${from}`).map(k => k.slice(0, 5).map(Number));
+    out = out.concat(p); if (p.length < 1000) return out; from = p.at(-1)[0] + 1;
+  }
+}
+// writes `legs` of every 1W wave into latest.json, so the digits come from one yardstick and never from the pattern's name
+function legs() {
+  const l = json('latest.json');
+  for (const [s, c] of Object.entries(l.counts)) {
+    const ds = c.drawings['1W'].filter(d => LEGS[d.tool]); if (!ds.length) continue;
+    const r = daily(s), f = x => s === 'DXY' ? x : Math.log(x);
+    for (const d of ds) {
+      const up0 = d.pts[1].p > d.pts[0].p ? 1 : -1;
+      const I = d.pts.map((q, i) => { const hi = (i % 2 ? 1 : -1) * up0 > 0, t = Date.parse(q.t); let b = -1; // the day of the swing inside its week
+        r.forEach((k, j) => { if (k[0] >= t && k[0] < t + 7 * 864e5 && (b < 0 || (hi ? k[2] > r[b][2] : k[3] < r[b][3]))) b = j; }); return b; });
+      const got = I.slice(1).map((e, i) => { const up = d.pts[i + 1].p > d.pts[i].p;
+        return I[i] < 0 || e < 0 ? { n: '?', why: 'no daily bars' } : divides(r.slice(I[i], e + 1).map(k => up ? [f(k[2]), f(k[3])] : [-f(k[3]), -f(k[2])])); });
+      const pick = LEGS[d.tool].map(x => got.map((g, i) => g.n === x[i] ? g.n : '?')).sort((a, b) => a.filter(x => x === '?').length - b.filter(x => x === '?').length);
+      d.legs = (pick.find(p => !badWave({ ...d, legs: p.join('-') }, s, true)) || got.map(() => '?')).join('-');
+      console.log(`${s} ${d.tool} "${d.text || ''}" legs ${d.legs}`);
+      got.forEach((g, i) => console.log(`  ${d.pts[i].p} > ${d.pts[i + 1].p}: reads as ${g.n} (${g.why})${(g.at || []).map(x => ` ${iso(r[I[i] + x.a][0]).slice(0, 10)}..${iso(r[I[i] + x.b][0]).slice(0, 10)}`)}${g.n !== '?' && !LEGS[d.tool].some(x => x[i] === g.n) ? '  <-- AGAINST this pattern' : ''}`));
+    }
+  }
+  writeFileSync(at('latest.json'), JSON.stringify(l, null, 1) + '\n');
+}
 // Fibonacci ratios of a drawn wave, with the nearest usual ratio and "off" when it is more than 10% away
 function fibs(d, sym) {
   const P = scale(d, sym), L = i => Math.abs(P[i] - P[i - 1]), B = [.382, .5, .618, .786], C = [.618, 1, 1.618];
@@ -173,6 +220,8 @@ function test() {
   assert.match(bad('ew5', '?????', 10, 20, 9, 35, 25, 40), /คลื่น 2/); assert.match(bad('ew5', '?????', 10, 20, 15, 35, 19, 40), /คลื่น 4/); assert.match(bad('ew5', '?????', 10, 30, 20, 38, 31, 60), /คลื่น 3/);
   assert.equal(bad('ewabc', '5-3-?', 10, 20, 15, 25), undefined); assert.match(bad('ewabc', '5-3-5', 10, 20, 9, 25), /zigzag/); assert.match(bad('ewabc', '3-3-5', 10, 20, 15, 25), /90%/);
   assert.match(bad('ewabc', undefined, 10, 20, 15, 25), /legs/); assert.match(bad('ewwxy', '5-3-5', 10, 20, 15, 25), /legs/); assert.match(bad('ewtri', '33333', 10, 20, 12, 21, 13, 17), /สามเหลี่ยม/); assert.equal(bad('ewtri', '33333', 10, 20, 12, 18, 13, 17), undefined);
+  const path = (...p) => p.slice(1).flatMap((b, i) => Array.from({ length: 5 }, (_, j) => p[i] + (b - p[i]) * (j + 1) / 5)).map(x => [x, x]), reads = (...p) => divides([[p[0], p[0]], ...path(...p)]).n;
+  assert.equal(reads(0, 10, 5, 30, 23, 40), '5'); assert.equal(reads(0, 20, 8, 30), '3', 'one pullback'); assert.equal(reads(0, 20, 10, 25, 15, 40), '3', '4 enters 1'); assert.equal(reads(0, 10, 0, 20).length, 1); assert.equal(divides([[1, 0], [2, 1]]).n, '?');
   assert.deepEqual(fibs(W('ewwxy', '', 100, 50, 75, 37.5), 'BTC-USD'), ['X/W 0.58 ~0.618', 'Y/W 1.00 ~1']); assert.equal(fibs(W('ewwxy', '', 100, 50, 75, 37.5), 'DXY')[1], 'Y/W 0.75 off (0.618)');
   const one = { EUR: 1, JPY: 1, GBP: 1, CAD: 1, SEK: 1, CHF: 1 }, D = dxy({ '2026-01-05': one, '2026-01-06': { ...one, EUR: .5 } });
   assert.ok(D[0][4] === 50.14348112 && D[1][1] === D[0][4] && Math.abs(D[1][4] - 50.14348112 * .5 ** .576) < 1e-9 && iso(D[1][0]) === '2026-01-06T13:15Z');
@@ -180,4 +229,4 @@ function test() {
   assert.equal(zigzag([[0, 1, 100, 99], [1, 1, 120, 110], [2, 1, 115, 90]], .1).length, 3);
   console.log('ok');
 }
-({ data: () => data(process.argv[3] || 'BTC-USD'), score, fib, check, test }[process.argv[2]] || (() => { console.error('data | score | fib | check | test'); process.exit(2); }))();
+({ data: () => data(process.argv[3] || 'BTC-USD'), score, legs, fib, check, test }[process.argv[2]] || (() => { console.error('data | score | legs | fib | check | test'); process.exit(2); }))();

@@ -13,7 +13,9 @@ You are the wave analyst for this chart. The owner reads your count on the page,
    Every number you write must come from this output or from arithmetic on it: compute ratios with a command, not in your head.
 4. Hold two counts, the best one and the best rival. Judge each in this order:
    - **Hard rules.** 2 never passes the start of 1; 3 is never the shortest; 4 does not enter 1 except in a diagonal; B of a zigzag never passes its start; B of a flat takes back at least 90% of A. `check` refuses a drawing that breaks one: recount, never bend a point or switch the tool only to get past it.
-   - **Inner waves.** Every `1W` drawing has `legs`, how each wave divides: `ew5` 5-3-5-3-5, zigzag 5-3-5, flat 3-3-5, `ewwxy` 3-3-3, triangle 3-3-3-3-3, diagonal 3-3-3-3-3 or 5-3-5-3-5. Write a number only after finding that wave's own swings in the data; otherwise `?` (e.g. `5-3-?`). Never fill it in from the pattern's name. A leg still running is `?`.
+   - **Inner waves.** Every `1W` drawing has `legs`, how each wave divides: `ew5` 5-3-5-3-5, zigzag 5-3-5, flat 3-3-5, `ewwxy` 3-3-3, triangle 3-3-3-3-3, diagonal 3-3-3-3-3 or 5-3-5-3-5. `node ai/ew.mjs legs`, after writing the drawings, reads every leg on daily bars with one fixed yardstick and fills `legs` in; run it again whenever a `1W` drawing changes and never edit the digits by hand. `?` means too close to call.
+     - `AGAINST this pattern` means the leg reads as the other number. Then test the rival count that wants that number (e.g. a 5 where W-X-Y wants 3: a zigzag, or an impulse). Take the rival when it passes the rules with fewer AGAINST legs; if none does, keep the count and say in `detail` which leg does not fit.
+     - It is weak evidence: on a pure random walk the yardstick reads 5 about 30% of the time, 3 about 35% and ? about 35%. One leg proves nothing, and a full set of digits is not a confirmation.
    - **Fibonacci.** `node ai/ew.mjs fib` after writing the file: one measure per chart, % for the coins and points for DXY. Use only its numbers in `line` and `detail`, never the other measure because it fits better. A ratio marked `off` is not evidence; of two counts that both pass the rules, prefer the one with the better inner waves, then the better ratios.
    - When X or B passes the start of the correction, name the flat as a rival to W-X-Y.
    Changing yesterday's count needs a reason: a broken level or new structure, not a mood.
@@ -38,7 +40,7 @@ You are the wave analyst for this chart. The owner reads your count on the page,
   "counts": { "BTC-USD": {
     "updated": "2026-01-01T00:20Z",
     "line": "one Thai line, 50 characters at most: which **weekly** wave now, and the one level that matters",
-    "detail": "220 characters at most, in Thai: the weekly count in short, where the 1D is inside it, the `fib` ratio of the current weekly wave (say so when it is off), `ยังไม่ได้เช็กคลื่นย่อย` if its `legs` has a `?`, then the weekly rival on a new line",
+    "detail": "220 characters at most, in Thai: the weekly count in short, where the 1D is inside it, the `fib` ratio of the current weekly wave (say so when it is off), `คลื่นย่อยไม่ชัด` if the current wave's `legs` has a `?`, then the weekly rival on a new line",
     "confirm": 51060, "invalid": 42460,
     "weeklyChange": "only when the 1W drawings changed: why", "drawings": { "1W": [ { "tool": "ewwxy", "legs": "3-3-?", "pts": [ … ], "text": "…" } ], "4H": [ { "tool": "ew5", "pts": [ { "t": "2026-12-05T13:00Z", "p": 40802.6 } ], "text": "(1)" } ] } } } }
 ```
