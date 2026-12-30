@@ -56,7 +56,7 @@
 <body>
 <header>
   <select id="sym" aria-label="Index">
-    <option>BTC-USD</option><option>ETH-USD</option><option>SOL-USD</option><option>XRP-USD</option><option>DOGE-USD</option><option>DXY</option>
+    <option>BTC-USD</option><option>ETH-USD</option><option>SOL-USD</option><option>XRP-USD</option><option>DOGE-USD</option><option>XAU-USD</option><option>DXY</option>
   </select>
   <select id="bar" hidden aria-label="Timeframe">
     <option>1m</option><option>5m</option><option>15m</option><option selected>1H</option>
@@ -110,7 +110,7 @@
   <button id="dLock" type="button" title="ล็อก (ลากไม่ได้)" aria-label="ล็อก">🔓</button>
   <button id="dDel" type="button" title="ลบ (Delete)" aria-label="ลบ">🗑</button>
 </div><div id="legend"><div id="ohlc"></div><button id="aiNote" class="note" type="button" aria-expanded="false" hidden></button><button id="ewAuto" class="note" type="button" aria-expanded="false" hidden></button><div class="row"><div id="emaKey">EMA <span style="color:#ffeb3b">20</span><span style="color:#2196f3">50</span><span style="color:#ff9800">100</span><span style="color:#ffffff">200</span></div><span id="status"></span><span id="sheetStatus"></span></div></div><div id="rsiVal"></div><div id="macdVal"></div><div id="cd" hidden></div></div>
-<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance) · DXY: คำนวณจากค่าเงินอ้างอิง ECB (Frankfurter)</footer>
+<footer>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a> · Data: OKX index (ก่อนปี 2020 และสำรอง: Binance) · ทองก่อน ต.ค. 2025: Frankfurter · DXY: คำนวณจากค่าเงินอ้างอิง ECB (Frankfurter)</footer>
 
 <script>
 // ponytail: lightweight-charts shows UTC only, so shift times to the browser's zone
@@ -240,7 +240,7 @@ function marks() {
   const base = cur?.instId.split('-')[0], out = [];
   if (cur?.instId === 'DXY' || localStorage.getItem('tradesOn') === '0') return markersApi.setMarkers([]); // hidden by the ซื้อขาย box
   for (const t of trades) {
-    if (t.sym && !t.sym.includes(base)) continue; // no symbol column = show on every chart
+    if (t.sym ? !t.sym.includes(base) : isGold()) continue; // no symbol column = show on every coin
     let lo = 0, hi = rows.length - 1, i = -1;      // the bar containing the trade: last bar starting at or before it
     while (lo <= hi) { const m = (lo + hi) >> 1; if (+rows[m][0] <= t.ms) { i = m; lo = m + 1; } else hi = m - 1; }
     if (i < 0) continue;                            // older than loaded history: shows after scrolling back / ทั้งหมด
@@ -345,7 +345,8 @@ async function api(path, q) {
 // data-api.binance.vision / data-stream.binance.vision are Binance's public market-data-only hosts
 let src = 'okx';
 const BN = { '1m': '1m', '5m': '5m', '15m': '15m', '1H': '1h', '4H': '4h', '1Dutc': '1d', '1Wutc': '1w' };
-const bnSym = () => cur.instId.split('-')[0] + 'USDT';
+const isGold = () => cur.instId === 'XAU-USD';
+const bnSym = () => isGold() ? 'PAXGUSDT' : cur.instId.split('-')[0] + 'USDT'; // Binance has no spot gold: PAXG is a token backed by one ounce
 async function bn(params) {
   const r = await fetch('https://data-api.binance.vision/api/v3/klines?' + new URLSearchParams({ symbol: bnSym(), interval: BN[cur.bar], ...params }));
   const j = await r.json();
@@ -358,10 +359,19 @@ const isDxy = () => cur.instId === 'DXY';
 const DXYW = { EUR: .576, JPY: .136, GBP: .119, CAD: .091, SEK: .042, CHF: .036 };
 async function dxy(from, to = '') {
   const r = await fetch(`https://api.frankfurter.dev/v1/${from}..${to}?from=USD&to=${Object.keys(DXYW)}`, { signal: AbortSignal.timeout(15000) });
-  const days = Object.entries((await r.json()).rates).sort(([a], [b]) => a < b ? -1 : 1), out = [];
-  let prev;
-  for (const [day, fx] of days) {
-    const c = 50.14348112 * Object.entries(DXYW).reduce((m, [k, w]) => m * fx[k] ** w, 1), o = prev ?? c;
+  return fixBars(Object.entries((await r.json()).rates).map(([day, fx]) => [day, 50.14348112 * Object.entries(DXYW).reduce((m, [k, w]) => m * fx[k] ** w, 1)]));
+}
+// gold before OKX's index starts (Oct 2025): one price a day since 1991, so only for 1D/1W
+async function gold(before) {
+  if (!/^1[DW]/.test(cur.bar) || before < Date.parse('1991-03-01')) return [];
+  const r = await fetch(`https://api.frankfurter.dev/v2/rates?base=XAU&quotes=USD&from=1991-01-01&to=${day(before - 864e5)}`, { signal: AbortSignal.timeout(15000) });
+  return fixBars((await r.json()).map(d => [d.date, d.rate]));
+}
+// one price a day -> bars whose open is the previous close
+function fixBars(days) {
+  const out = []; let prev;
+  for (const [day, c] of days.sort(([a], [b]) => a < b ? -1 : 1)) {
+    const o = prev ?? c;
     let ts = Date.parse(day); prev = c;
     if (cur.bar === '1Wutc') { // weeks start Monday, like OKX's 1Wutc
       ts = monday(ts);
@@ -375,7 +385,7 @@ const day = ms => new Date(ms).toISOString().slice(0, 10), monday = ms => ms - (
 // both return oldest-first rows
 const latest = async limit => isDxy() ? dxy(day(monday(Date.now() - 400 * 864e5))) : src === 'okx' ? (await api(isIndex() ? 'index-candles' : 'candles', q({ limit: Math.min(limit, isIndex() ? 100 : 300) }))).reverse() : bn({ limit });
 let histBn = false; // OKX index history ends ~2020; older bars then come from Binance (2017+). CryptoCompare now needs an API key
-const older = async before => isDxy() ? (before > Date.parse('1999-01-05') ? dxy('1999-01-01', day(before - 864e5)) : []) : src === 'okx' && !histBn ? (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: before, limit: 100 }))).reverse() : bn({ endTime: before - 1, limit: 1000 });
+const older = async before => isDxy() ? (before > Date.parse('1999-01-05') ? dxy('1999-01-01', day(before - 864e5)) : []) : src === 'okx' && !histBn ? (await api(isIndex() ? 'history-index-candles' : 'history-candles', q({ after: before, limit: 100 }))).reverse() : histBn && isGold() ? gold(before) : bn({ endTime: before - 1, limit: 1000 });
 const unreachable = e => e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError'; // network-level failure, not an API error
 
 const show = () => $('status').textContent = `${cur.instId}${isDxy() ? ' (ECB)' : src === 'binance' ? ' (Binance ' + bnSym() + ')' : ''} · ${rows.length} แท่ง` + (done ? ' (ครบทั้งหมด)' : '');
@@ -442,7 +452,7 @@ async function loadOlder() {
   busy = true; const my = gen;
   try {
     let d = await older(+rows[0][0]);
-    if (!d.length && src === 'okx' && !histBn) { histBn = true; d = await older(+rows[0][0]); } // continue further back on Binance
+    if (!d.length && !histBn && (src === 'okx' || isGold())) { histBn = true; d = await older(+rows[0][0]); } // continue further back on Binance (gold: Frankfurter)
     if (my !== gen) return;
     if (!d.length) { done = true; return show(); }
     const range = chart.timeScale().getVisibleLogicalRange();

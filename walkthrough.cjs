@@ -52,6 +52,7 @@ async function run(name, opts) {
   log(`\n== ${name} ==`);
   const b = await chromium.launch(), ctx = await b.newContext(opts);
   await ctx.route('https://api.frankfurter.dev/**', r => { // DXY: all rates 1 then EUR 0.5, within the asked from..to
+    if (/v2/.test(r.request().url())) return r.fulfill({ json: [{ date: '1991-02-19', rate: 364 }, { date: '1991-02-25', rate: 360 }, { date: '1991-02-26', rate: 366 }], headers: { 'access-control-allow-origin': '*' } }); // gold before OKX
     const [, from, to] = new URL(r.request().url()).pathname.match(/v1\/([\d-]+)\.\.([\d-]*)/), one = { EUR: 1, JPY: 1, GBP: 1, CAD: 1, SEK: 1, CHF: 1 };
     const rates = Object.fromEntries(Object.entries({ '2026-01-05': one, '2026-01-06': { ...one, EUR: .5 } }).filter(([d]) => d >= from && (!to || d <= to)));
     r.fulfill({ json: { base: 'USD', rates }, headers: { 'access-control-allow-origin': '*' } }); });
@@ -388,6 +389,10 @@ async function run(name, opts) {
     await p.selectOption('#bar', '1H'); await p.selectOption('#sym', 'DXY'); await p.waitForFunction(() => /DXY \(ECB\) · \d+ แท่ง/.test($('status').textContent));
     const dx = await p.evaluate(() => ({ bar: $('bar').value, n: rows.length, o: +rows[1][1], c: +rows[1][4], ws }));
     check(dx.bar === '1Dutc' && dx.n === 2 && Math.abs(dx.o - 50.14348112) < 1e-9 && Math.abs(dx.c - 50.14348112 * .5 ** .576) < 1e-9 && !dx.ws, 'DXY: forced to 1D, ICE formula, open = previous close ' + JSON.stringify(dx));
+    await p.selectOption('#sym', 'XAU-USD'); await p.waitForFunction(() => /XAU-USD · \d+ แท่ง/.test($('status').textContent));
+    const au = await p.evaluate(async () => { const b = cur.bar; cur.bar = '1Wutc'; const w = await gold(Date.parse('2025-10-27')); cur.bar = '4H'; const h4 = await gold(Date.parse('2025-10-27')); cur.bar = b;
+      histBn = true; const old = await older(+rows[0][0]); histBn = false; return { w: w.map(r => r.slice(1).join()).join(' '), h4: h4.length, old: old.length, bn: bnSym(), live: !!ws }; });
+    check(au.w === '364,364,364,364 364,366,360,366' && !au.h4 && au.old === 3 && au.bn === 'PAXGUSDT' && au.live, 'gold: live index, older daily prices joined into weeks, none on 4H ' + JSON.stringify(au));
     await p.selectOption('#sym', 'BTC-USD'); await p.waitForFunction(() => /BTC-USD · \d+ แท่ง/.test($('status').textContent));
   }
   check(errors.length === 0, 'no page/console errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));

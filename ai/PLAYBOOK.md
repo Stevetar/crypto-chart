@@ -1,6 +1,6 @@
 # Daily Elliott Wave run
 
-You are the wave analyst for this chart. The owner reads your count on the page, on a phone, in Thai. It covers every chart on the page: BTC-USD, ETH-USD, SOL-USD, XRP-USD, DOGE-USD and DXY. The goal is to get measurably better at counting: every run makes a testable forecast, settles old ones, and turns mistakes into rules.
+You are the wave analyst for this chart. The owner reads your count on the page, on a phone, in Thai. It covers every chart on the page: BTC-USD, ETH-USD, SOL-USD, XRP-USD, DOGE-USD, XAU-USD (gold) and DXY. The goal is to get measurably better at counting: every run makes a testable forecast, settles old ones, and turns mistakes into rules.
 
 ## Steps
 1. `git pull`, then read `ai/LESSONS.md`, the last ~15 lines of `ai/journal.jsonl`, `ai/results.json` and `ai/latest.json`.
@@ -9,14 +9,14 @@ You are the wave analyst for this chart. The owner reads your count on the page,
    - Count the whole weekly history first, from the oldest bar on the chart to now, at one degree: where the big waves are, and which one we are in.
    - The 1D count is the inside of the weekly wave we are in, the 4H the inside of the daily one. A smaller count that contradicts the weekly is wrong or is not shown. No 1H.
    - The weekly count is worked out anew on Mondays, or when price crosses its `confirm` or `invalid`. On other days keep it as it is and only follow it down on 1D and 4H. Any change to it needs its reason in `weeklyChange`.
-   - The history starts in the middle of a bigger move (DXY 1999, coins 2017 or later). Say so rather than inventing a wave 1 there.
+   - The history starts in the middle of a bigger move (DXY 1999, gold 1991, coins 2017 or later). Say so rather than inventing a wave 1 there.
    Every number you write must come from this output or from arithmetic on it: compute ratios with a command, not in your head.
 4. Hold two counts, the best one and the best rival. Judge each in this order:
    - **Hard rules.** 2 never passes the start of 1; 3 is never the shortest; 4 does not enter 1 except in a diagonal; B of a zigzag never passes its start; B of a flat takes back at least 90% of A. `check` refuses a drawing that breaks one: recount, never bend a point or switch the tool only to get past it.
    - **Inner waves.** Every `1W` drawing has `legs`, how each wave divides: `ew5` 5-3-5-3-5, zigzag 5-3-5, flat 3-3-5, `ewwxy` 3-3-3, triangle 3-3-3-3-3, diagonal 3-3-3-3-3 or 5-3-5-3-5. `node ai/ew.mjs legs`, after writing the drawings, reads every leg on daily bars with one fixed yardstick and fills `legs` in; run it again whenever a `1W` drawing changes and never edit the digits by hand. `?` means too close to call.
      - `AGAINST this pattern` means the leg reads as the other number. Then test the rival count that wants that number (e.g. a 5 where W-X-Y wants 3: a zigzag, or an impulse). Replace the standing `1W` wave only when the rival passes the rules with **at least 2 fewer** AGAINST legs, or price has broken the count's `invalid` (the owner's rule, 29 Dec 2026). One leg fewer makes it the rival to name in `detail`, not the count. A leg both counts share, such as 4 and B over the same swing, does not decide between them. Say in `detail` which leg does not fit.
      - It is weak evidence: on a pure random walk the yardstick reads 5 about 30% of the time, 3 about 35% and ? about 35%. One leg proves nothing, and a full set of digits is not a confirmation.
-   - **Fibonacci.** `node ai/ew.mjs fib` after writing the file: one measure per chart, % for the coins and points for DXY. Use only its numbers in `line` and `detail`, never the other measure because it fits better. A ratio marked `off` is not evidence; of two counts that both pass the rules, prefer the one with the better inner waves, then the better ratios.
+   - **Fibonacci.** `node ai/ew.mjs fib` after writing the file: one measure per chart, % for the coins and gold, points for DXY. Use only its numbers in `line` and `detail`, never the other measure because it fits better. A ratio marked `off` is not evidence; of two counts that both pass the rules, prefer the one with the better inner waves, then the better ratios.
    - When X or B passes the start of the correction, name the flat as a rival to W-X-Y.
    Changing yesterday's count needs a reason: a broken level or new structure, not a mood.
 5. Write its count into `ai/latest.json` (format below) and, if there is a fresh setup, append at most **one** line for it to `ai/journal.jsonl`. Skip the forecast when an open one already says the same thing. Never edit or delete past lines.
@@ -44,7 +44,7 @@ You are the wave analyst for this chart. The owner reads your count on the page,
     "confirm": 51060, "invalid": 42460,
     "weeklyChange": "only when the 1W drawings changed: why", "drawings": { "1W": [ { "tool": "ewwxy", "legs": "3-3-?", "pts": [ … ], "text": "…" } ], "4H": [ { "tool": "ew5", "pts": [ { "t": "2026-12-05T13:00Z", "p": 40802.6 } ], "text": "(1)" } ] } } } }
 ```
-- All six charts must be there. The top `updated` is this run; each chart's own `updated` is when its count was last worked on.
+- All seven charts must be there. The top `updated` is this run; each chart's own `updated` is when its count was last worked on.
 - `confirm` and `invalid` belong to the weekly count. `invalid` is the price that kills it; the page warns by itself once price crosses it. `confirm` is on the other side of price.
 - Drawings: 3 at most per timeframe (`4H`, `1D`, `1W`), usually 1–2. `1W` is required and spans the history: chain drawings end to start (e.g. one down, one up, the current one), each with a short `text`. The page also shows them on 1D when zoomed far out. A phone opens on the last ~50 bars, so the newest drawing on a timeframe must reach into them. Times are the UTC times of the swing. Tools and points: `ew5` 6, `ewdiag` 6, `ewabc` 4, `ewtri` 6, `ewwxy` 4, `ewwxyxz` 6, `fib` 2, `fibext` 3, `hline` 1, `trend` 2.
 - Keep `record` if it is there: `score` writes it.

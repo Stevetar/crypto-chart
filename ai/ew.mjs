@@ -13,14 +13,17 @@ const at = f => new URL(f, import.meta.url), json = f => JSON.parse(readFileSync
 const journal = () => readFileSync(at('journal.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 
-const SYMS = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'DOGE-USD', 'DXY']; // every chart on the page
-const get = u => JSON.parse(execFileSync('curl', ['-sSL', '--max-time', '20', '--retry', '3', u], { encoding: 'utf8' }));
+const SYMS = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'DOGE-USD', 'XAU-USD', 'DXY']; // every chart on the page
+const get = u => JSON.parse(execFileSync('curl', ['-sSL', '--max-time', '20', '--retry', '3', u], { encoding: 'utf8', maxBuffer: 5e7 }));
 // DXY as the page builds it (ICE weights on ECB rates): one fixing a day, about 13:15 UTC, so a bar only counts from then
 const DXYW = { EUR: .576, JPY: .136, GBP: .119, CAD: .091, SEK: .042, CHF: .036 };
-function dxy(rates, weekly) {
+const dxy = (rates, weekly) => fixBars(Object.entries(rates).map(([d, fx]) => [d, 50.14348112 * Object.entries(DXYW).reduce((m, [k, w]) => m * fx[k] ** w, 1)]), weekly);
+// gold before OKX's index starts (Oct 2025): one price a day since 1991, as on the page
+const gold = weekly => fixBars(get('https://api.frankfurter.dev/v2/rates?base=XAU&quotes=USD&from=1991-01-01').map(d => [d.date, d.rate]), weekly);
+function fixBars(days, weekly) {
   const out = []; let prev;
-  for (const d of Object.keys(rates).sort()) {
-    const c = 50.14348112 * Object.entries(DXYW).reduce((m, [k, w]) => m * rates[d][k] ** w, 1), o = prev ?? c, ms = Date.parse(d); prev = c;
+  for (const [d, c] of days.sort(([a], [b]) => a < b ? -1 : 1)) {
+    const o = prev ?? c, ms = Date.parse(d); prev = c;
     const t = weekly ? ms - (new Date(ms).getUTCDay() + 6) % 7 * 864e5 : ms + 13.25 * 36e5, w = out.at(-1);
     if (weekly && w?.[0] === t) { w[2] = Math.max(w[2], c); w[3] = Math.min(w[3], c); w[4] = c; } else out.push([t, o, Math.max(o, c), Math.min(o, c), c]);
   }
@@ -48,13 +51,13 @@ const [elliottIssues, diagonalIssues] = page('function elliottIssues(', '\n// cl
 function weekly(sym) {
   const r = candles(sym, '1Wutc', Date.parse('1999-01-04'));
   if (sym === 'DXY') return r;
-  const old = get(`https://data-api.binance.vision/api/v3/klines?symbol=${sym.split('-')[0]}USDT&interval=1w&limit=1000`).map(k => k.slice(0, 5).map(Number));
+  const old = sym === 'XAU-USD' ? gold(true) : get(`https://data-api.binance.vision/api/v3/klines?symbol=${sym.split('-')[0]}USDT&interval=1w&limit=1000`).map(k => k.slice(0, 5).map(Number));
   return old.filter(k => k[0] < r[0][0]).concat(r);
 }
 function data(sym) {
   if (!SYMS.includes(sym)) throw Error('one of ' + SYMS.join(' '));
   // swing sizes in multiples of the median bar range, so a calm index and a wild coin both show a readable number of swings
-  for (const [bar, days, ks] of [['1Wutc', 0, sym === 'DXY' ? [11, 6.5] : [4, 2]], ['1Dutc', 460, [4.5, 2.5]], ['4H', 45, [3.5]]]) {
+  for (const [bar, days, ks] of [['1Wutc', 0, sym === 'DXY' ? [11, 6.5] : sym === 'XAU-USD' ? [7.5, 4] : [4, 2]], ['1Dutc', 460, [4.5, 2.5]], ['4H', 45, [3.5]]]) {
     if (sym === 'DXY' && /H/.test(bar)) continue;
     const r = days ? candles(sym, bar, Date.now() - days * 864e5) : weekly(sym), c = r.at(-1), n = v => +v.toFixed(v < 10 ? 5 : 2);
     const med = r.map(b => (b[2] - b[3]) / b[4]).sort((a, b) => a - b)[r.length >> 1];
@@ -101,7 +104,7 @@ function badForecast(f) {
   if (!(f.p > 0 && f.p < 1)) return 'p must be between 0 and 1';
   if (!(Date.parse(f.by) > Date.parse(f.made))) return 'by must be after made';
 }
-// Every wave length in one measure per chart, never the one that happens to fit: % (log) for the coins, points for DXY
+// Every wave length in one measure per chart, never the one that happens to fit: % (log) for the coins and gold, points for DXY
 const scale = (d, sym) => d.pts.map(q => sym === 'DXY' ? q.p : Math.log(q.p));
 const LEGS = { ew5: ['53535'], ewdiag: ['33333', '53535'], ewabc: ['535', '335'], ewwxy: ['333'], ewtri: ['33333'], ewwxyxz: ['33333'] };
 function badWave(d, sym, legsNeeded) {
@@ -137,6 +140,7 @@ function divides(m) {
 // daily bars over the whole history (coins: Binance USDT, 1000 a call)
 function daily(sym) {
   if (sym === 'DXY') return candles(sym, '1Dutc', Date.parse('1999-01-04'));
+  if (sym === 'XAU-USD') { const r = candles(sym, '1Dutc', Date.parse('1999-01-04')); return gold().filter(k => k[0] < r[0][0]).concat(r); }
   for (let out = [], from = 0; ;) {
     const p = get(`https://data-api.binance.vision/api/v3/klines?symbol=${sym.split('-')[0]}USDT&interval=1d&limit=1000&startTime=${from}`).map(k => k.slice(0, 5).map(Number));
     out = out.concat(p); if (p.length < 1000) return out; from = p.at(-1)[0] + 1;
